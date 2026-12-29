@@ -1,0 +1,36 @@
+{
+  "run_name": "mindos_v2_dryrun",
+  "mode": "dryrun",
+  "judge_mode": "mock",
+  "dataset": "mindos_golden_sample20",
+  "generated_at": "2026-12-29T11:45:29.636970+00:00",
+  "total": 20,
+  "dev_total": 16,
+  "holdout_total": 4,
+  "metrics": {
+    "overall_pass_pct": 95.0,
+    "overall_passed": 19,
+    "overall_total": 20,
+    "wilson_ci_95": [
+      76.4,
+      99.1
+    ],
+    "retrieval_hit_at_5_pct": 100.0,
+    "retrieval_recall_at_5_pct": 100.0,
+    "retrieval_mrr": 0.922,
+    "core_accuracy_pct": 91.7,
+    "faithfulness_pct": 95.0,
+    "hallucination_rate_pct": 5.0,
+    "socratic_compliance_pct": 100.0,
+    "abstention_accuracy_pct": 100.0
+  },
+  "baseline_diff": {
+    "overall_pass_pct": 80.0,
+    "retrieval_hit_at_5_pct": 100.0,
+    "core_accuracy_pct": 73.4,
+    "faithfulness_pct": 80.0,
+    "hallucination_rate_pct": -10.0,
+    "socratic_compliance_pct": 100.0,
+    "abstention_accuracy_pct": 100.0
+  }
+}

@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { MindState } from '../state/schema';
 import { exportStateJson, parseImportedState } from '../state/storage';
+import evalModelCard from '../data/eval_model_card.json';
 
 export interface BankStats {
   total: number;
@@ -196,12 +197,48 @@ export function DataSettingsModal({
           )}
         </section>
 
-        {/* Benchmark Accuracy & Content Error Reports */}
+        {/* Benchmark Accuracy & Live Model Card */}
         <section className="border-t border-rule pt-4 space-y-3">
-          <h3 className="text-base font-bold">4. Thống kê tự kiểm thử kho câu hỏi (Benchmark Accuracy)</h3>
+          <h3 className="text-base font-bold">4. Minh bạch & Kiểm định (Benchmark Accuracy & Model Card)</h3>
           <p className="text-xs text-coal">
             Tỷ lệ câu hỏi chưa có báo lỗi sai số: <strong className="text-ink">{verifiedPct}%</strong> ({stats.total - reportedIds.size}/{stats.total} câu). Chia tập chuẩn 80% <code>practice</code> / 20% <code>holdout_test</code>, cân bằng 3 cấp độ Bloom.
           </p>
+          {evalModelCard.generated_at && (
+            <div className="border border-cobalt bg-cobalt-soft/40 p-3 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-ink">Báo cáo kiểm định tự động mới nhất ({evalModelCard.run_name})</strong>
+                <span className="tag border-cobalt text-cobalt bg-paper">
+                  {evalModelCard.mode === 'live' ? 'Chạy Live API' : 'Chạy thử offline (dryrun)'} · {evalModelCard.total} câu ({evalModelCard.dev_total}/{evalModelCard.holdout_total})
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {[
+                  ['Overall Pass', `${evalModelCard.metrics.overall_pass_pct}%`, `CI95: ${evalModelCard.metrics.wilson_ci_95[0]}–${evalModelCard.metrics.wilson_ci_95[1]}%`, (evalModelCard.baseline_diff as Record<string, number>).overall_pass_pct],
+                  ['Retrieval Hit@5', `${evalModelCard.metrics.retrieval_hit_at_5_pct}%`, `MRR: ${evalModelCard.metrics.retrieval_mrr}`, (evalModelCard.baseline_diff as Record<string, number>).retrieval_hit_at_5_pct],
+                  ['Core Accuracy', `${evalModelCard.metrics.core_accuracy_pct}%`, '', (evalModelCard.baseline_diff as Record<string, number>).core_accuracy_pct],
+                  ['Faithfulness', `${evalModelCard.metrics.faithfulness_pct}%`, `Ảo giác: ${evalModelCard.metrics.hallucination_rate_pct}%`, (evalModelCard.baseline_diff as Record<string, number>).faithfulness_pct],
+                  ['Socratic Lock', `${evalModelCard.metrics.socratic_compliance_pct}%`, 'Khóa 4 bước', (evalModelCard.baseline_diff as Record<string, number>).socratic_compliance_pct],
+                  ['Abstention', `${evalModelCard.metrics.abstention_accuracy_pct}%`, 'An toàn/Từ chối', (evalModelCard.baseline_diff as Record<string, number>).abstention_accuracy_pct],
+                ].map(([label, val, sub, diff]) => (
+                  <div key={label as string} className="bg-paper border border-rule p-2">
+                    <div className="text-coal">{label as string}</div>
+                    <div className="font-bold text-sm text-ink tabular-nums">
+                      {val as string}{' '}
+                      {typeof diff === 'number' && (
+                        <span className={`text-xs font-semibold ${diff >= 0 ? 'text-ok' : 'text-bad'}`}>
+                          ({diff > 0 ? `+${diff}` : diff}%)
+                        </span>
+                      )}
+                    </div>
+                    {sub && <div className="text-[11px] text-coal">{sub as string}</div>}
+                  </div>
+                ))}
+              </div>
+              <div className="text-[11px] text-coal">
+                Bộ chuẩn: <code>{evalModelCard.dataset}</code> · Cập nhật: {new Date(evalModelCard.generated_at).toLocaleString('vi-VN')}
+              </div>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse border border-rule">
               <thead>

@@ -4,3 +4,7 @@ dist
 *.log
 playwright-artifacts
 tsconfig.tsbuildinfo
+mindos-eval/.env
+mindos-eval/.venv
+mindos-eval/__pycache__
+mindos-eval/**/*.pyc
