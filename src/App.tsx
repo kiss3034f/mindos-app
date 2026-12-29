@@ -9,7 +9,7 @@ import { runWeeklyReview } from './engine/weekly';
 import { createCard } from './engine/srs';
 import { normalizeKey, upsertByKey } from './engine/validate';
 import { todayISO, uid } from './engine/time';
-import { TransparencyBanner } from './components/Common';
+import { ToastBanner, TransparencyBanner, type ToastState } from './components/Common';
 import { ConsentGate, type ConsentPayload } from './components/ConsentGate';
 import { Onboarding } from './components/Onboarding';
 import { DataSettingsModal } from './components/DataSettingsModal';
@@ -33,6 +33,17 @@ export function App() {
   const [state, setState] = useState<MindState>(() => loadState());
   const [activeTab, setActiveTab] = useState<TabId>('profile');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [toast, setToast] = useState<ToastState>(null);
+
+  const notify = (message: string, tone: 'ok' | 'info' | 'warn' = 'ok') => {
+    setToast({ message, tone });
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 3200);
+    return () => window.clearTimeout(id);
+  }, [toast]);
 
   const bankStats = useMemo(() => computeBankStats(), []);
 
@@ -220,11 +231,15 @@ export function App() {
             <Tab1Profile
               state={state}
               onUpdateState={updateState}
-              onRunWeeklyReview={() => setState((prev) => runWeeklyReview(prev).nextState)}
+              onRunWeeklyReview={() => {
+                setState((prev) => runWeeklyReview(prev).nextState);
+                notify('Đã cập nhật đánh giá chu kỳ 7 ngày & trọng số phác đồ.', 'ok');
+              }}
               onRestartOnboarding={() =>
                 setState((prev) => ({ ...prev, meta: { ...prev.meta, onboarding_done: false } }))
               }
               onGoTab={setActiveTab}
+              onNotify={notify}
             />
           )}
           {activeTab === 'focus' && <Tab2Focus state={state} onUpdateState={updateState} />}
@@ -260,13 +275,16 @@ export function App() {
           onImportState={(next) => {
             setState(next);
             setSettingsOpen(false);
+            notify('Đã nhập hồ sơ MindOS thành công.', 'ok');
           }}
           onWipeAll={() => {
             setState(clearState());
             setSettingsOpen(false);
+            notify('Đã xóa vĩnh viễn toàn bộ dữ liệu cục bộ.', 'warn');
           }}
         />
       )}
+      <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 }

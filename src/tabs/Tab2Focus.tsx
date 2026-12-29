@@ -439,7 +439,7 @@ export function Tab2Focus({
           <div className="flex items-center justify-between py-2">
             <div>
               <div className="text-xs font-semibold text-coal">{phase === 'work' ? 'Đang tập trung' : 'Giờ nghỉ hồi phục'}</div>
-              <div className="text-5xl font-bold tabular-nums tracking-tight">{mm}:{ss}</div>
+              <div className="text-5xl font-bold tabular-nums tracking-tight" aria-live="off">{mm}:{ss}</div>
             </div>
             <div className="flex flex-col gap-2">
               {!running ? (
@@ -660,7 +660,7 @@ export function Tab2Focus({
               Cảnh báo: Bạn đã lỡ 2 ngày liên tiếp — theo Hợp đồng Loss Aversion, hình phạt được kích hoạt gấp đôi (x2). Hãy dùng ngay Kaizen 6 phút hôm nay để nối lại chuỗi!
             </div>
           )}
-          <div className="grid grid-cols-10 gap-1.5">
+          <div className="grid grid-cols-6 sm:grid-cols-10 gap-1.5">
             {streakDays.map((iso) => {
               const done = streakSet.has(iso);
               return (
@@ -669,7 +669,8 @@ export function Tab2Focus({
                   type="button"
                   onClick={() => toggleStreakDate(iso)}
                   title={iso}
-                  className={`h-9 text-xs font-semibold border cursor-pointer ${
+                  aria-label={`Ngày ${iso}${done ? ' (đã hoàn thành)' : ''}`}
+                  className={`min-h-[40px] text-xs font-semibold border cursor-pointer ${
                     done ? 'bg-ink text-paper border-ink' : iso === today ? 'border-cobalt text-cobalt bg-cobalt-soft' : 'border-rule text-coal hover:border-ink'
                   }`}
                 >

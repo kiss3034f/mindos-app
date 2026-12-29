@@ -208,7 +208,7 @@ export function Onboarding({
             <h1 className="text-2xl font-bold tracking-tight">Khảo sát chẩn đoán đầu vào (4 giai đoạn)</h1>
             <span className="tag font-semibold text-ink">Giai đoạn {stage} / 4</span>
           </div>
-          <ol className="grid grid-cols-4 gap-2 mt-4 text-xs">
+          <ol className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4 text-xs">
             {[
               [1, '1. Bối cảnh & Mục tiêu'],
               [2, '2. Test 3 cấp Bloom'],

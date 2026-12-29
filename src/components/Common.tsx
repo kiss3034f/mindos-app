@@ -95,3 +95,27 @@ export function ReportErrorButton({
     </form>
   );
 }
+
+export type ToastState = { message: string; tone: 'ok' | 'info' | 'warn' } | null;
+
+export function ToastBanner({ toast, onDismiss }: { toast: ToastState; onDismiss: () => void }) {
+  if (!toast) return null;
+  const cls =
+    toast.tone === 'warn'
+      ? 'border-warn bg-warn-soft text-ink'
+      : toast.tone === 'info'
+      ? 'border-cobalt bg-cobalt-soft text-ink'
+      : 'border-ok bg-ok-soft text-ink';
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`fixed bottom-4 right-4 z-50 max-w-sm border-2 px-4 py-3 text-sm font-semibold flex items-center gap-3 shadow-sm no-print ${cls}`}
+    >
+      <span>{toast.message}</span>
+      <button type="button" onClick={onDismiss} className="text-xs underline shrink-0 cursor-pointer" aria-label="Đóng thông báo">
+        Đóng
+      </button>
+    </div>
+  );
+}

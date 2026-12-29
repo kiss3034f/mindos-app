@@ -1,10 +1,12 @@
 // Tab 1 — Hồ sơ & Phác đồ 20/80 (Signature 4-Tier OS Stack + Bloom + Calibration Gap + Lean Playbook).
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { MindState } from '../state/schema';
 import { METHODS, type Method, type TabId } from '../data/methods';
 import { BIAS_BY_ID } from '../data/biases';
 import { classifyGap } from '../engine/calibration';
-import { daysBetweenISO, todayISO } from '../engine/time';
+import { dueCards } from '../engine/srs';
+import { filterLoad } from '../engine/filter';
+import { addDaysISO, daysBetweenISO, todayISO } from '../engine/time';
 
 function MethodCard({
   method,
@@ -81,12 +83,14 @@ export function Tab1Profile({
   onRunWeeklyReview,
   onRestartOnboarding,
   onGoTab,
+  onNotify,
 }: {
   state: MindState;
   onUpdateState: (updater: (prev: MindState) => MindState) => void;
   onRunWeeklyReview: () => void;
   onRestartOnboarding: () => void;
   onGoTab: (t: TabId) => void;
+  onNotify?: (msg: string, tone?: 'ok' | 'info' | 'warn') => void;
 }) {
   const [dominoInput, setDominoInput] = useState(state.active_playbook.domino_goal);
   const [showLibrary, setShowLibrary] = useState(false);
@@ -94,6 +98,27 @@ export function Tab1Profile({
   useEffect(() => {
     setDominoInput(state.active_playbook.domino_goal);
   }, [state.active_playbook.domino_goal]);
+
+  const today = todayISO();
+  const dueCount = useMemo(() => dueCards(state.data_collections.spaced_repetition_queue).length, [state.data_collections.spaced_repetition_queue]);
+  const todayFocusMin = useMemo(
+    () =>
+      state.data_collections.focus_sessions
+        .filter((s) => s.started_at.slice(0, 10) === today)
+        .reduce((acc, s) => acc + s.minutes, 0),
+    [state.data_collections.focus_sessions, today],
+  );
+  const currentStreak = useMemo(() => {
+    const set = new Set(state.data_collections.seinfeld_streak_dates);
+    let c = 0;
+    let d = today;
+    while (set.has(d)) {
+      c++;
+      d = addDaysISO(d, -1);
+    }
+    return c;
+  }, [state.data_collections.seinfeld_streak_dates, today]);
+  const wf = filterLoad(state.environment_and_bio.continuous_study_min ?? 0, todayFocusMin);
 
   const cal = state.calibration;
   const pb = state.active_playbook;
@@ -117,6 +142,7 @@ export function Tab1Profile({
       ...prev,
       active_playbook: { ...prev.active_playbook, domino_goal: dominoInput.trim() },
     }));
+    onNotify?.('Đã lưu Quân Domino mục tiêu.', 'ok');
   };
 
   return (
@@ -140,6 +166,42 @@ export function Tab1Profile({
           </button>
         </div>
       </header>
+
+      {/* Daily Action Strip */}
+      <section aria-label="Tổng quan hành động hôm nay" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => onGoTab('memory')}
+          className="text-left border border-rule p-3 hover:border-cobalt bg-paper cursor-pointer"
+        >
+          <div className="text-xs text-coal">Thẻ Ebbinghaus đến hạn</div>
+          <div className={`text-2xl font-bold tabular-nums mt-0.5 ${dueCount > 0 ? 'text-cobalt' : 'text-ok'}`}>{dueCount}</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => onGoTab('focus')}
+          className="text-left border border-rule p-3 hover:border-cobalt bg-paper cursor-pointer"
+        >
+          <div className="text-xs text-coal">Tập trung hôm nay</div>
+          <div className="text-2xl font-bold tabular-nums mt-0.5 text-ink">{todayFocusMin}p</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => onGoTab('focus')}
+          className="text-left border border-rule p-3 hover:border-cobalt bg-paper cursor-pointer"
+        >
+          <div className="text-xs text-coal">Chuỗi Seinfeld</div>
+          <div className="text-2xl font-bold tabular-nums mt-0.5 text-ink">{currentStreak} ngày</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => onGoTab('focus')}
+          className="text-left border border-rule p-3 hover:border-cobalt bg-paper cursor-pointer"
+        >
+          <div className="text-xs text-coal">Tải Máy lọc nước</div>
+          <div className={`text-2xl font-bold tabular-nums mt-0.5 ${wf.state === 'overflow' ? 'text-bad' : wf.state === 'filling' ? 'text-warn' : 'text-ok'}`}>{wf.pct}%</div>
+        </button>
+      </section>
 
       {/* Alerts from Calibration Gap */}
       {pb.alerts.length > 0 && (

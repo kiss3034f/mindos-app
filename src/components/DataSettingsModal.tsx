@@ -1,5 +1,5 @@
 // Privacy-First Data Controls, Accessibility Controls, Optional AI Key, and Benchmark Accuracy Modal.
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { MindState } from '../state/schema';
 import { exportStateJson, parseImportedState } from '../state/storage';
 
@@ -26,6 +26,16 @@ export function DataSettingsModal({
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    closeBtnRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const handleExport = () => {
     const json = exportStateJson(state);
@@ -81,12 +91,13 @@ export function DataSettingsModal({
       role="dialog"
       aria-modal="true"
       aria-label="Cài đặt, Dữ liệu và Kiểm thử"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
       className="fixed inset-0 z-50 bg-ink/50 flex items-center justify-center p-4 overflow-y-auto"
     >
       <div className="bg-paper border-2 border-ink w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-6">
         <div className="flex items-center justify-between border-b border-rule pb-3">
           <h2 className="text-xl font-bold">Cài đặt, Dữ liệu & Kiểm thử chất lượng</h2>
-          <button type="button" onClick={onClose} className="btn-ghost min-h-[36px] px-3 py-1">Đóng</button>
+          <button ref={closeBtnRef} type="button" onClick={onClose} className="btn-ghost min-h-[36px] px-3 py-1">Đóng</button>
         </div>
 
         {/* Accessibility */}
