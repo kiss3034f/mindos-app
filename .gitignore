@@ -1,10 +1,5 @@
-node_modules
-dist
-.worktrees
-*.log
-playwright-artifacts
-tsconfig.tsbuildinfo
-mindos-eval/.env
-mindos-eval/.venv
-mindos-eval/__pycache__
-mindos-eval/**/*.pyc
+﻿node_modules/
+dist/
+.env
+.env.*
+.DS_Store
