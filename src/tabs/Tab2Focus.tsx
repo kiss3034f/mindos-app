@@ -2,10 +2,11 @@
 // Includes: Auto Time Blocks, Print Visual Planner, Zanshin Ritual, 3-Mode Focus Timer,
 // Water-Filter Cognitive Load, Interoception (Calm / Alert), Sticky Monkey Inbox,
 // Seinfeld 30-day Grid + Loss Aversion Pledge (x2 penalty), Sabbath-first Sprint, Digital Minimalism & 6-Level Ladder.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { MindState } from '../state/schema';
 import { buildTimeBlocks } from '../engine/schedule';
 import { filterLoad } from '../engine/filter';
+import { galpin } from '../engine/water';
 import { addDaysISO, todayISO, uid } from '../engine/time';
 import { DIGITAL_MINIMALISM_4, FOCUS_LADDER_6 } from '../data/knowledge';
 
@@ -16,6 +17,19 @@ const TIMER_CONFIG: Record<TimerMode, { label: string; workMin: number; breakMin
   p30_5: { label: 'Hẹn giờ 30 / 5', workMin: 30, breakMin: 5, desc: 'Chống học giả vờ, giữ nhịp tỉnh táo.' },
   block50_10: { label: 'Block 50 / 10', workMin: 50, breakMin: 10, desc: 'Deep Work tỷ lệ làm/nghỉ ~80/20.' },
   block90_20: { label: 'Block 90 / 20', workMin: 90, breakMin: 20, desc: 'Khối siêu tập trung 1 chu kỳ BRAC (nghỉ sâu 20p sau đó).' },
+};
+
+const INTERO_PHASES: Record<'calm' | 'alert', { label: string; sec: number }[]> = {
+  calm: [
+    { label: 'Hít vào nhẹ qua mũi', sec: 4 },
+    { label: 'Thở ra dài, chậm, thả lỏng vai', sec: 7 },
+    { label: 'Mở rộng tầm nhìn ngoại vi (nhìn xa)', sec: 5 },
+  ],
+  alert: [
+    { label: 'Hít sâu mạnh bằng mũi', sec: 2 },
+    { label: 'Thở ra ngắn có kiểm soát', sec: 2 },
+    { label: 'Đứng dậy nhảy nhẹ / Squat', sec: 10 },
+  ],
 };
 
 const WEEKDAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
@@ -34,26 +48,40 @@ export function Tab2Focus({
   const [zanshinChecked, setZanshinChecked] = useState<Record<number, boolean>>({});
   const [newRitual, setNewRitual] = useState('');
 
-  // Timer
+  // Timer (drift-free end timestamp)
   const [mode, setMode] = useState<TimerMode>('parkinson20');
   const [taskInput, setTaskInput] = useState('');
   const [running, setRunning] = useState(false);
   const [phase, setPhase] = useState<'work' | 'break'>('work');
   const [secondsLeft, setSecondsLeft] = useState(TIMER_CONFIG.parkinson20.workMin * 60);
-  const [continuousMin, setContinuousMin] = useState(0);
+  const endAtRef = useRef<number | null>(null);
   const [timerErr, setTimerErr] = useState('');
+  const [pledgeSavedMsg, setPledgeSavedMsg] = useState('');
 
-  // Interoception
+  // Interoception phase-timed pacer
   const [interoMode, setInteroMode] = useState<'calm' | 'alert' | null>(null);
-  const [interoStep, setInteroStep] = useState(0);
+  const [interoIdx, setInteroIdx] = useState(0);
+  const [interoSecLeft, setInteroSecLeft] = useState(0);
+
+  // Sabbath / Sprint mode toggle
+  const [weekPickMode, setWeekPickMode] = useState<'sabbath' | 'sprint'>('sabbath');
 
   // Sticky Monkey Inbox
   const [monkeyText, setMonkeyText] = useState('');
 
-  // Loss Aversion Pledge
+  // Loss Aversion Pledge (synced with external state changes)
   const [pledgeText, setPledgeText] = useState(state.active_playbook.loss_aversion_pledge);
   const [pledgePartner, setPledgePartner] = useState(state.active_playbook.pledge_partner);
   const [pledgePenalty, setPledgePenalty] = useState(state.active_playbook.pledge_penalty);
+
+  useEffect(() => {
+    setPledgeText(state.active_playbook.loss_aversion_pledge);
+    setPledgePartner(state.active_playbook.pledge_partner);
+    setPledgePenalty(state.active_playbook.pledge_penalty);
+  }, [state.active_playbook.loss_aversion_pledge, state.active_playbook.pledge_partner, state.active_playbook.pledge_penalty]);
+
+  const continuousMin = state.environment_and_bio.continuous_study_min ?? 0;
+  const hydrationCue = useMemo(() => galpin(state.environment_and_bio.weight_kg || 55), [state.environment_and_bio.weight_kg]);
 
   // Today total deep work minutes from logged sessions
   const todayLoggedMin = useMemo(() => {
@@ -62,59 +90,91 @@ export function Tab2Focus({
       .reduce((acc, s) => acc + s.minutes, 0);
   }, [state.data_collections.focus_sessions, today]);
 
-  const load = filterLoad(continuousMin, todayLoggedMin + Math.floor((TIMER_CONFIG[mode].workMin * 60 - secondsLeft) / 60));
+  const activeElapsedMin = phase === 'work' ? Math.max(0, Math.floor((TIMER_CONFIG[mode].workMin * 60 - secondsLeft) / 60)) : 0;
+  const load = filterLoad(continuousMin + activeElapsedMin, todayLoggedMin + activeElapsedMin);
 
   useEffect(() => {
-    if (!running) return;
+    if (!running) {
+      endAtRef.current = null;
+      return;
+    }
+    if (endAtRef.current === null) {
+      endAtRef.current = Date.now() + secondsLeft * 1000;
+    }
     const id = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setRunning(false);
-          if (phase === 'work') {
-            const worked = TIMER_CONFIG[mode].workMin;
-            setContinuousMin((c) => c + worked);
-            onUpdateState((st) => ({
-              ...st,
-              data_collections: {
-                ...st.data_collections,
-                focus_sessions: [
-                  {
-                    id: uid('fs'),
-                    mode,
-                    task: taskInput.trim() || 'Phiên tập trung',
-                    minutes: worked,
-                    started_at: new Date().toISOString(),
-                    completed: true,
-                  },
-                  ...st.data_collections.focus_sessions,
-                ].slice(0, 100),
-                seinfeld_streak_dates: st.data_collections.seinfeld_streak_dates.includes(today)
-                  ? st.data_collections.seinfeld_streak_dates
-                  : [...st.data_collections.seinfeld_streak_dates, today],
-              },
-            }));
-            setPhase('break');
-            return TIMER_CONFIG[mode].breakMin * 60;
-          } else {
-            setContinuousMin(0);
-            setPhase('work');
-            return TIMER_CONFIG[mode].workMin * 60;
-          }
+      const remaining = Math.max(0, Math.ceil(((endAtRef.current ?? Date.now()) - Date.now()) / 1000));
+      if (remaining <= 0) {
+        endAtRef.current = null;
+        setRunning(false);
+        if (phase === 'work') {
+          const worked = TIMER_CONFIG[mode].workMin;
+          onUpdateState((st) => ({
+            ...st,
+            environment_and_bio: {
+              ...st.environment_and_bio,
+              continuous_study_min: (st.environment_and_bio.continuous_study_min ?? 0) + worked,
+            },
+            data_collections: {
+              ...st.data_collections,
+              focus_sessions: [
+                {
+                  id: uid('fs'),
+                  mode,
+                  task: taskInput.trim() || 'Phiên tập trung',
+                  minutes: worked,
+                  started_at: new Date().toISOString(),
+                  completed: true,
+                },
+                ...st.data_collections.focus_sessions,
+              ].slice(0, 100),
+              seinfeld_streak_dates: st.data_collections.seinfeld_streak_dates.includes(today)
+                ? st.data_collections.seinfeld_streak_dates
+                : [...st.data_collections.seinfeld_streak_dates, today],
+            },
+          }));
+          setPhase('break');
+          setSecondsLeft(TIMER_CONFIG[mode].breakMin * 60);
+        } else {
+          onUpdateState((st) => ({
+            ...st,
+            environment_and_bio: {
+              ...st.environment_and_bio,
+              continuous_study_min: 0,
+              last_break_at: new Date().toISOString(),
+            },
+          }));
+          setPhase('work');
+          setSecondsLeft(TIMER_CONFIG[mode].workMin * 60);
         }
-        return prev - 1;
-      });
-    }, 1000);
+      } else {
+        setSecondsLeft(remaining);
+      }
+    }, 250);
     return () => window.clearInterval(id);
   }, [running, phase, mode, taskInput, today, onUpdateState]);
 
-  // Interoception breathing pacer
+  // Phase-timed Interoception pacer
   useEffect(() => {
     if (!interoMode) return;
-    const id = window.setInterval(() => setInteroStep((s) => (s + 1) % 4), 2500);
+    const phases = INTERO_PHASES[interoMode];
+    setInteroIdx(0);
+    setInteroSecLeft(phases[0].sec);
+    let idx = 0;
+    let sec = phases[0].sec;
+    const id = window.setInterval(() => {
+      sec -= 1;
+      if (sec <= 0) {
+        idx = (idx + 1) % phases.length;
+        sec = phases[idx].sec;
+        setInteroIdx(idx);
+      }
+      setInteroSecLeft(sec);
+    }, 1000);
     return () => window.clearInterval(id);
   }, [interoMode]);
 
   const switchMode = (m: TimerMode) => {
+    endAtRef.current = null;
     setRunning(false);
     setMode(m);
     setPhase('work');
@@ -128,15 +188,20 @@ export function Tab2Focus({
       return;
     }
     setTimerErr('');
+    endAtRef.current = Date.now() + secondsLeft * 1000;
     setRunning(true);
   };
 
   const completeNow = () => {
+    endAtRef.current = null;
     setRunning(false);
     const worked = Math.max(1, Math.round((TIMER_CONFIG[mode].workMin * 60 - secondsLeft) / 60) || TIMER_CONFIG[mode].workMin);
-    setContinuousMin((c) => c + worked);
     onUpdateState((st) => ({
       ...st,
+      environment_and_bio: {
+        ...st.environment_and_bio,
+        continuous_study_min: (st.environment_and_bio.continuous_study_min ?? 0) + worked,
+      },
       data_collections: {
         ...st.data_collections,
         focus_sessions: [
@@ -173,7 +238,10 @@ export function Tab2Focus({
   }, [streakSet, today]);
 
   const missed2InARow =
-    !streakSet.has(addDaysISO(today, -1)) && !streakSet.has(addDaysISO(today, -2)) && state.data_collections.seinfeld_streak_dates.length > 0;
+    !streakSet.has(today) &&
+    !streakSet.has(addDaysISO(today, -1)) &&
+    !streakSet.has(addDaysISO(today, -2)) &&
+    state.data_collections.seinfeld_streak_dates.some((d) => d < addDaysISO(today, -2));
 
   const toggleStreakDate = (iso: string) => {
     onUpdateState((st) => {
@@ -240,14 +308,19 @@ export function Tab2Focus({
           ) : (
             <div className="divide-y divide-rule border border-rule">
               {blocks.map((b) => (
-                <div key={b.id} className="p-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                  <div className="flex items-center gap-3">
-                    <span className="font-bold tabular-nums">{b.start}–{b.end}</span>
-                    <span className={`tag ${b.kind === 'deep' ? 'border-cobalt text-cobalt bg-cobalt-soft' : b.kind === 'micro' ? 'border-ok text-ok bg-ok-soft' : ''}`}>
-                      {b.goldenHour ? 'Giờ vàng' : b.modeHint}
-                    </span>
+                <div key={b.id} className="p-3 space-y-1 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <span className="font-bold tabular-nums">{b.start}–{b.end}</span>
+                      <span className={`tag ${b.kind === 'deep' ? 'border-cobalt text-cobalt bg-cobalt-soft' : b.kind === 'micro' ? 'border-ok text-ok bg-ok-soft' : ''}`}>
+                        {b.goldenHour ? 'Giờ vàng' : b.modeHint}
+                      </span>
+                    </div>
+                    <div className="font-medium text-ink">{b.activity}</div>
                   </div>
-                  <div className="font-medium text-ink">{b.activity}</div>
+                  {b.overlapWarning && (
+                    <div className="text-xs text-bad font-semibold">⚠ {b.overlapWarning}</div>
+                  )}
                 </div>
               ))}
             </div>
@@ -257,22 +330,59 @@ export function Tab2Focus({
         {/* Sabbath-first Sin-wave planner */}
         <div className="border border-rule p-4 space-y-3">
           <h2 className="text-base font-bold">Nhịp hình sin: Nghỉ trước – Cày sau</h2>
-          <p className="text-xs text-coal">Chọn 1 ngày <strong>Nghỉ tuyệt đối (Sabbath)</strong> trước, sau đó chọn ngày Sprint để tạo áp lực Parkinson lành mạnh và chống Burnout.</p>
+          <p className="text-xs text-coal">Khóa 1 ngày <strong>Nghỉ tuyệt đối (Sabbath)</strong> trước, sau đó chọn các ngày <strong>Sprint</strong> để chống Burnout.</p>
+          <div className="flex gap-1.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setWeekPickMode('sabbath')}
+              className={`px-2.5 py-1 border font-semibold cursor-pointer ${weekPickMode === 'sabbath' ? 'bg-ok text-paper border-ok' : 'border-rule text-coal'}`}
+            >
+              Đặt Sabbath
+            </button>
+            <button
+              type="button"
+              onClick={() => setWeekPickMode('sprint')}
+              className={`px-2.5 py-1 border font-semibold cursor-pointer ${weekPickMode === 'sprint' ? 'bg-cobalt text-paper border-cobalt' : 'border-rule text-coal'}`}
+            >
+              Đặt Sprint
+            </button>
+          </div>
           <div className="grid grid-cols-7 gap-1 text-center text-xs">
             {WEEKDAYS.map((w, idx) => {
               const isSabbath = state.active_playbook.sabbath_day === idx;
+              const isSprint = state.active_playbook.sprint_days.includes(idx);
               return (
                 <button
                   key={w}
                   type="button"
                   onClick={() =>
-                    onUpdateState((st) => ({
-                      ...st,
-                      active_playbook: { ...st.active_playbook, sabbath_day: isSabbath ? null : idx },
-                    }))
+                    onUpdateState((st) => {
+                      if (weekPickMode === 'sabbath') {
+                        return {
+                          ...st,
+                          active_playbook: {
+                            ...st.active_playbook,
+                            sabbath_day: isSabbath ? null : idx,
+                            sprint_days: st.active_playbook.sprint_days.filter((d) => d !== idx),
+                          },
+                        };
+                      }
+                      if (isSabbath) return st;
+                      const nextSprint = isSprint
+                        ? st.active_playbook.sprint_days.filter((d) => d !== idx)
+                        : [...st.active_playbook.sprint_days, idx].sort();
+                      return {
+                        ...st,
+                        active_playbook: { ...st.active_playbook, sprint_days: nextSprint },
+                      };
+                    })
                   }
                   className={`py-2 border font-semibold cursor-pointer ${
-                    isSabbath ? 'bg-ok text-paper border-ok' : 'border-rule hover:border-ink'
+                    isSabbath
+                      ? 'bg-ok text-paper border-ok'
+                      : isSprint
+                      ? 'bg-cobalt text-paper border-cobalt'
+                      : 'border-rule hover:border-ink'
                   }`}
                 >
                   {w}
@@ -282,8 +392,13 @@ export function Tab2Focus({
           </div>
           <p className="text-xs text-coal">
             {state.active_playbook.sabbath_day !== null
-              ? `Ngày nghỉ tuyệt đối (Sabbath): ${WEEKDAYS[state.active_playbook.sabbath_day]}. Các ngày còn lại chạy Sprint theo Quân Domino.`
-              : 'Chạm 1 ngày ở trên để khóa ngày nghỉ tuyệt đối.'}
+              ? `Sabbath: ${WEEKDAYS[state.active_playbook.sabbath_day]}`
+              : 'Chưa khóa ngày Sabbath'}
+            {' · '}
+            Sprint ({state.active_playbook.sprint_days.length} ngày):{' '}
+            {state.active_playbook.sprint_days.length > 0
+              ? state.active_playbook.sprint_days.map((d) => WEEKDAYS[d]).join(', ')
+              : 'Chưa chọn'}
           </p>
         </div>
       </section>
@@ -339,10 +454,17 @@ export function Tab2Focus({
             </div>
           </div>
 
-          {/* Water-Filter Cognitive Load */}
+          {/* Galpin Hydration Cue inside Focus Timer */}
+          {hydrationCue.ok && (
+            <div className="text-xs bg-cobalt-soft border-l-4 border-cobalt px-3 py-1.5 text-ink">
+              Nhắc nước Galpin ({hydrationCue.weightKg} kg): uống khoảng <strong>{hydrationCue.mlPer20Min} ml</strong> mỗi 20 phút học sâu.
+            </div>
+          )}
+
+          {/* Water-Filter Cognitive Load (persisted across tab switches) */}
           <div className="border-t border-rule pt-3 space-y-1.5">
             <div className="flex justify-between text-xs font-semibold">
-              <span>Hiệu ứng Máy lọc nước (tải nhận thức liên tục: {continuousMin}p)</span>
+              <span>Hiệu ứng Máy lọc nước (tải nhận thức liên tục: {continuousMin + activeElapsedMin}p)</span>
               <span>{load.pct}%</span>
             </div>
             <div className="h-2.5 bg-mist border border-rule">
@@ -354,7 +476,20 @@ export function Tab2Focus({
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className={load.state === 'overflow' ? 'text-bad font-bold' : 'text-coal'}>{load.message}</span>
               {continuousMin > 0 && (
-                <button type="button" onClick={() => setContinuousMin(0)} className="underline text-cobalt shrink-0 cursor-pointer">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateState((st) => ({
+                      ...st,
+                      environment_and_bio: {
+                        ...st.environment_and_bio,
+                        continuous_study_min: 0,
+                        last_break_at: new Date().toISOString(),
+                      },
+                    }))
+                  }
+                  className="underline text-cobalt shrink-0 cursor-pointer"
+                >
                   Đã đi bộ 10p (xả lọc)
                 </button>
               )}
@@ -437,18 +572,30 @@ export function Tab2Focus({
                 Kích hoạt tỉnh táo trước giờ thi
               </button>
             </div>
-            {interoMode === 'calm' && (
-              <div className="callout-ok text-xs space-y-1">
-                <div className="font-bold">Nhịp hiện tại: {['Hít vào nhẹ (4s)', 'Thở ra dài, chậm (6–8s)', 'Thở ra hết, thả lỏng vai', 'Mở rộng tầm nhìn ngoại vi — nhìn xa ra cửa sổ'][interoStep]}</div>
-                <p>Thở ra dài hơn hít vào kích hoạt phó giao cảm; mở rộng tầm nhìn ngoại vi giảm căng thẳng thị giác.</p>
-              </div>
-            )}
-            {interoMode === 'alert' && (
-              <div className="callout-warn text-xs space-y-1">
-                <div className="font-bold">Nhịp hiện tại: {['Hít sâu mạnh bằng mũi', 'Thở ra ngắn có kiểm soát', 'Đứng dậy nhảy tại chỗ / squat 15 cái', 'Uống 1 ngụm nước mát & vào bàn ngay'][interoStep]}</div>
-                <p>Hít mạnh hơn thở ra + vận động 1 phút đẩy adrenaline nhẹ giúp tỉnh táo trước giờ thi/học.</p>
-              </div>
-            )}
+            {interoMode && (() => {
+              const phases = INTERO_PHASES[interoMode];
+              const cur = phases[interoIdx] ?? phases[0];
+              const pct = Math.min(100, Math.round(((cur.sec - interoSecLeft) / cur.sec) * 100));
+              return (
+                <div className={`${interoMode === 'calm' ? 'callout-ok' : 'callout-warn'} text-xs space-y-2`}>
+                  <div className="flex items-center justify-between gap-2 font-bold">
+                    <span aria-live="polite">{cur.label}</span>
+                    <span className="tabular-nums text-sm">{interoSecLeft}s</span>
+                  </div>
+                  <div className="h-2 bg-paper border border-rule">
+                    <div
+                      className={`h-full ${interoMode === 'calm' ? 'bg-ok' : 'bg-warn'}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <p>
+                    {interoMode === 'calm'
+                      ? 'Thở ra dài hơn hít vào (4s–7s) kích hoạt phó giao cảm; mở rộng tầm nhìn ngoại vi giúp thư giãn mắt.'
+                      : 'Hít sâu mạnh hơn thở ra + vận động 1 phút giúp tỉnh táo nhanh trước giờ thi/học.'}
+                  </p>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Sticky Monkey Inbox */}
@@ -550,23 +697,27 @@ export function Tab2Focus({
                 <input value={pledgePenalty} onChange={(e) => setPledgePenalty(e.target.value)} placeholder="VD: Chuyển 50k vào quỹ chung / hít đất 50 cái" className="input text-xs" />
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateState((st) => ({
-                  ...st,
-                  active_playbook: {
-                    ...st.active_playbook,
-                    loss_aversion_pledge: pledgeText.trim(),
-                    pledge_partner: pledgePartner.trim(),
-                    pledge_penalty: pledgePenalty.trim(),
-                  },
-                }))
-              }
-              className="btn-primary text-xs min-h-[36px] px-3"
-            >
-              Lưu hợp đồng cam kết
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateState((st) => ({
+                    ...st,
+                    active_playbook: {
+                      ...st.active_playbook,
+                      loss_aversion_pledge: pledgeText.trim(),
+                      pledge_partner: pledgePartner.trim(),
+                      pledge_penalty: pledgePenalty.trim(),
+                    },
+                  }));
+                  setPledgeSavedMsg('Đã lưu hợp đồng cam kết Loss Aversion.');
+                }}
+                className="btn-primary text-xs min-h-[36px] px-3"
+              >
+                Lưu hợp đồng cam kết
+              </button>
+              {pledgeSavedMsg && <span className="text-xs font-semibold text-ok">{pledgeSavedMsg}</span>}
+            </div>
           </div>
         </div>
       </section>

@@ -1,5 +1,5 @@
 // Tab 1 — Hồ sơ & Phác đồ 20/80 (Signature 4-Tier OS Stack + Bloom + Calibration Gap + Lean Playbook).
-import React, { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { MindState } from '../state/schema';
 import { METHODS, type Method, type TabId } from '../data/methods';
 import { BIAS_BY_ID } from '../data/biases';
@@ -90,6 +90,10 @@ export function Tab1Profile({
 }) {
   const [dominoInput, setDominoInput] = useState(state.active_playbook.domino_goal);
   const [showLibrary, setShowLibrary] = useState(false);
+
+  useEffect(() => {
+    setDominoInput(state.active_playbook.domino_goal);
+  }, [state.active_playbook.domino_goal]);
 
   const cal = state.calibration;
   const pb = state.active_playbook;

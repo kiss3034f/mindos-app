@@ -2,11 +2,12 @@
 // Tier 1: 90-min Sleep + Siesta + 5-day Shift + 6 Do/5 Avoid + Evening/Morning 5; Galpin Water + 6 Glucose + Sugar/Nutrition; Exercise 5 levels + 7 Mental.
 // Tier 2: 13 Cognitive Bias Scanner + Detox; Opportunity Cost + Skill Debt + Quantity→Quality bar; 2-min Visualization + Gain/Loss amplifier.
 // Tier 3: 10 Pareto 20/80 Wizard + Jewish Amplifiers (Prophetic / Survivor / Creative Imitation).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MindState } from '../state/schema';
 import { bedtimesForWake, circadianShiftPlan, siestaPlan, wakeTimesForBed } from '../engine/sleep';
 import { galpin } from '../engine/water';
 import { opportunityCost } from '../engine/opportunity';
+import { detectBiases } from '../engine/biases';
 import { BIASES } from '../data/biases';
 import {
   EVENING_5_STEPS,
@@ -43,10 +44,15 @@ export function Tab6Lab({
   const [shiftCurBed, setShiftCurBed] = useState('01:00');
   const [shiftTargetWake, setShiftTargetWake] = useState('06:00');
 
-  // Galpin water
+  // Galpin water (synced to profile)
   const [weightKg, setWeightKg] = useState(state.environment_and_bio.weight_kg || 55);
+  useEffect(() => {
+    if (state.environment_and_bio.weight_kg >= 25 && state.environment_and_bio.weight_kg <= 250) {
+      setWeightKg(state.environment_and_bio.weight_kg);
+    }
+  }, [state.environment_and_bio.weight_kg]);
 
-  // Opportunity cost + Skill debt
+  // Opportunity cost + Skill debt + Screen time log
   const [wastedHrs, setWastedHrs] = useState(state.environment_and_bio.screen_time_hours || 2);
   const [monthlyIncome, setMonthlyIncome] = useState(20_000_000);
   const [age, setAge] = useState(state.profile.age_band === '13-15' ? 14 : state.profile.age_band === '16-17' ? 17 : 20);
@@ -54,34 +60,47 @@ export function Tab6Lab({
   const [debtSkill, setDebtSkill] = useState('');
   const [debtDir, setDebtDir] = useState<'compound' | 'debt'>('compound');
   const [debtMin, setDebtMin] = useState(30);
+  const [todayScreenHrs, setTodayScreenHrs] = useState(state.environment_and_bio.screen_time_hours || 2);
 
-  // 13 Biases detox open
+  // 13 Biases detox open + interactive worksheet inputs
   const [openDetox, setOpenDetox] = useState<string | null>(null);
+  const [detoxDraft, setDetoxDraft] = useState<Record<string, string[]>>({});
+  const [detoxSavedMsg, setDetoxSavedMsg] = useState('');
+  const [paretoMsg, setParetoMsg] = useState('');
 
-  // 2-min Visualization timer
+  // 2-min Visualization timer (drift-free end timestamp; gain/loss persisted)
   const [vizRunning, setVizRunning] = useState(false);
   const [vizSec, setVizSec] = useState(120);
-  const [gainText, setGainText] = useState('');
-  const [lossText, setLossText] = useState('');
+  const vizEndRef = useRef<number | null>(null);
+
+  const isTeenOrThpt =
+    state.profile.age_band === '13-15' || state.profile.age_band === '16-17' || state.profile.track === 'THPT_TLH';
 
   useEffect(() => {
-    if (!vizRunning) return;
+    if (!vizRunning) {
+      vizEndRef.current = null;
+      return;
+    }
+    if (vizEndRef.current === null) {
+      vizEndRef.current = Date.now() + vizSec * 1000;
+    }
     const id = window.setInterval(() => {
-      setVizSec((s) => {
-        if (s <= 1) {
-          setVizRunning(false);
-          onUpdateState((st) => ({
-            ...st,
-            data_collections: {
-              ...st.data_collections,
-              visualization_log: [new Date().toISOString(), ...st.data_collections.visualization_log].slice(0, 60),
-            },
-          }));
-          return 0;
-        }
-        return s - 1;
-      });
-    }, 1000);
+      const remaining = Math.max(0, Math.ceil(((vizEndRef.current ?? Date.now()) - Date.now()) / 1000));
+      if (remaining <= 0) {
+        vizEndRef.current = null;
+        setVizRunning(false);
+        setVizSec(0);
+        onUpdateState((st) => ({
+          ...st,
+          data_collections: {
+            ...st.data_collections,
+            visualization_log: [new Date().toISOString(), ...st.data_collections.visualization_log].slice(0, 60),
+          },
+        }));
+      } else {
+        setVizSec(remaining);
+      }
+    }, 250);
     return () => window.clearInterval(id);
   }, [vizRunning, onUpdateState]);
 
@@ -192,17 +211,24 @@ export function Tab6Lab({
                   return (
                     <div
                       key={o.cycles}
-                      className={`p-3 border flex items-center justify-between text-sm ${
-                        o.recommended ? 'border-ok bg-ok-soft' : 'border-rule'
+                      className={`p-3 border space-y-1 text-sm ${
+                        o.recommended ? 'border-ok bg-ok-soft' : o.requiresSiesta && isTeenOrThpt ? 'border-warn bg-warn-soft/50' : 'border-rule'
                       }`}
                     >
-                      <div>
-                        <strong className="text-base tabular-nums">{hm}</strong>{' '}
-                        <span className="text-xs text-coal">({o.cycles} chu kỳ = {o.sleepHours}h ngủ)</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <strong className="text-base tabular-nums">{hm}</strong>{' '}
+                          <span className="text-xs text-coal">({o.cycles} chu kỳ = {o.sleepHours}h ngủ)</span>
+                        </div>
+                        <span className="tag text-xs">
+                          {o.recommended ? 'Khuyến nghị mặc định' : o.requiresSiesta ? 'Cần kèm Siesta 26p' : 'Phục hồi sâu'}
+                        </span>
                       </div>
-                      <span className="tag text-xs">
-                        {o.recommended ? 'Khuyến nghị mặc định' : o.requiresSiesta ? 'Cần kèm Siesta 26p' : 'Phục hồi sâu'}
-                      </span>
+                      {o.requiresSiesta && isTeenOrThpt && (
+                        <div className="text-xs text-warn font-medium">
+                          Lưu ý lứa tuổi THPT / học thuộc nặng: ưu tiên 5 chu kỳ (7.5h). Chỉ dùng 6h + Siesta khi tạm thời thiếu giờ và có kiểm soát.
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -280,13 +306,23 @@ export function Tab6Lab({
           </div>
 
           <div className="grid md:grid-cols-2 gap-6 text-xs">
-            <div className="border border-rule p-4 space-y-1.5">
-              <h3 className="text-sm font-bold">Nghi thức 5 bước Dễ ngủ (Tối)</h3>
-              <ol className="list-decimal pl-5 space-y-1">{EVENING_5_STEPS.map((s, i) => <li key={i}>{s}</li>)}</ol>
+            <div className="border border-rule p-4 space-y-2">
+              <h3 className="text-sm font-bold">Nghi thức 5 bước Dễ ngủ (Tối — hôm nay)</h3>
+              {EVENING_5_STEPS.map((s, i) => (
+                <label key={i} className="flex items-start gap-2 cursor-pointer">
+                  <input type="checkbox" checked={Boolean(getDailyChecks('evening5')[String(i)])} onChange={() => toggleDailyCheck('evening5', String(i))} className="mt-0.5" />
+                  <span>{i + 1}. {s}</span>
+                </label>
+              ))}
             </div>
-            <div className="border border-rule p-4 space-y-1.5">
-              <h3 className="text-sm font-bold">Nghi thức 5 bước Dậy sảng khoái (Sáng)</h3>
-              <ol className="list-decimal pl-5 space-y-1">{MORNING_5_STEPS.map((s, i) => <li key={i}>{s}</li>)}</ol>
+            <div className="border border-rule p-4 space-y-2">
+              <h3 className="text-sm font-bold">Nghi thức 5 bước Dậy sảng khoái (Sáng — hôm nay)</h3>
+              {MORNING_5_STEPS.map((s, i) => (
+                <label key={i} className="flex items-start gap-2 cursor-pointer">
+                  <input type="checkbox" checked={Boolean(getDailyChecks('morning5')[String(i)])} onChange={() => toggleDailyCheck('morning5', String(i))} className="mt-0.5" />
+                  <span>{i + 1}. {s}</span>
+                </label>
+              ))}
             </div>
           </div>
         </section>
@@ -301,7 +337,23 @@ export function Tab6Lab({
               <h2 className="text-base font-bold">Máy tính Nước Galpin (2 × W ml mỗi 20 phút học sâu)</h2>
               <div>
                 <label className="label text-xs">Cân nặng của bạn (kg)</label>
-                <input type="number" min={25} max={250} value={weightKg} onChange={(e) => setWeightKg(Number(e.target.value))} className="input w-40" />
+                <input
+                  type="number"
+                  min={25}
+                  max={250}
+                  value={weightKg}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setWeightKg(v);
+                    if (v >= 25 && v <= 250) {
+                      onUpdateState((st) => ({
+                        ...st,
+                        environment_and_bio: { ...st.environment_and_bio, weight_kg: v },
+                      }));
+                    }
+                  }}
+                  className="input w-40"
+                />
               </div>
               {water.ok ? (
                 <div className="grid grid-cols-3 gap-2 text-center">
@@ -402,41 +454,170 @@ export function Tab6Lab({
                     max={5}
                     value={score}
                     aria-label={`Mức độ bẫy ${b.name}`}
-                    onChange={(e) =>
-                      onUpdateState((st) => ({
-                        ...st,
-                        data_collections: {
-                          ...st.data_collections,
-                          bias_scan: { ...st.data_collections.bias_scan, [b.id]: Number(e.target.value) },
-                        },
-                      }))
-                    }
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      onUpdateState((st) => {
+                        const nextState: MindState = {
+                          ...st,
+                          data_collections: {
+                            ...st.data_collections,
+                            bias_scan: { ...st.data_collections.bias_scan, [b.id]: val },
+                          },
+                        };
+                        const detected_biases = detectBiases(nextState).map((x) => x.id);
+                        return { ...nextState, calibration: { ...nextState.calibration, detected_biases } };
+                      });
+                    }}
                     className="w-full"
                   />
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-coal">Cơ sở: {b.science}</span>
                     <button
                       type="button"
-                      onClick={() => setOpenDetox(isOpen ? null : b.id)}
+                      onClick={() => { setOpenDetox(isOpen ? null : b.id); setDetoxSavedMsg(''); }}
                       className="btn-secondary text-xs min-h-[32px] px-2.5 py-1"
                     >
                       {isOpen ? 'Đóng' : `Giải độc: ${b.detox.slice(0, 26)}`}
                     </button>
                   </div>
-                  {isOpen && (
-                    <div className="bg-paper border-l-4 border-cobalt p-2.5 space-y-1 text-ink">
-                      <div className="font-bold">{b.detox}</div>
-                      <p>{b.detoxAction}</p>
-                    </div>
-                  )}
+                  {isOpen && (() => {
+                    const draft = detoxDraft[b.id] ?? [];
+                    const setField = (idx: number, val: string) =>
+                      setDetoxDraft((p) => {
+                        const next = [...(p[b.id] ?? [])];
+                        next[idx] = val;
+                        return { ...p, [b.id]: next };
+                      });
+                    const saveDetox = (kind: '5whys' | 'reframe' | 'sunk_cost' | 'note', answers: string[]) => {
+                      if (!answers.some((a) => a.trim().length > 0)) return;
+                      onUpdateState((st) => ({
+                        ...st,
+                        data_collections: {
+                          ...st.data_collections,
+                          detox_journal: [
+                            { id: uid('dx'), bias_id: b.id, kind, answers: answers.map((a) => a.trim()), created_at: new Date().toISOString() },
+                            ...st.data_collections.detox_journal,
+                          ].slice(0, 50),
+                        },
+                      }));
+                      setDetoxDraft((p) => ({ ...p, [b.id]: [] }));
+                      setDetoxSavedMsg(`Đã lưu nhật ký giải độc cho bẫy "${b.name}".`);
+                    };
+
+                    return (
+                      <div className="bg-paper border-l-4 border-cobalt p-3 space-y-2 text-ink">
+                        <div className="font-bold">{b.detox}</div>
+                        <p className="text-coal">{b.detoxAction}</p>
+
+                        {b.id === 'herd' && b.prompts && (
+                          <div className="space-y-1.5 pt-1">
+                            {b.prompts.map((pr, idx) => (
+                              <div key={idx}>
+                                <label className="block font-semibold text-xs mb-0.5">{idx + 1}. {pr}</label>
+                                <input
+                                  value={draft[idx] ?? ''}
+                                  onChange={(e) => setField(idx, e.target.value)}
+                                  placeholder={`Trả lời lần ${idx + 1}...`}
+                                  className="input text-xs min-h-[34px] py-1"
+                                />
+                              </div>
+                            ))}
+                            <button type="button" onClick={() => saveDetox('5whys', draft)} className="btn-primary text-xs min-h-[34px] px-3 py-1">
+                              Lưu nhật ký 5 lần "Tại sao?"
+                            </button>
+                          </div>
+                        )}
+
+                        {b.id === 'framing' && (
+                          <div className="space-y-1.5 pt-1">
+                            <input
+                              value={draft[0] ?? ''}
+                              onChange={(e) => setField(0, e.target.value)}
+                              placeholder='Câu đóng khung cũ (VD: Mình dốt Toán hình)...'
+                              className="input text-xs min-h-[34px] py-1"
+                            />
+                            <input
+                              value={draft[1] ?? ''}
+                              onChange={(e) => setField(1, e.target.value)}
+                              placeholder='Tái đóng khung: "Mình chưa giỏi... nhưng đang..."'
+                              className="input text-xs min-h-[34px] py-1"
+                            />
+                            <input
+                              value={draft[2] ?? ''}
+                              onChange={(e) => setField(2, e.target.value)}
+                              placeholder='Phá mỏ neo: Làm sao đạt mục tiêu 1 năm trong 3 tháng?'
+                              className="input text-xs min-h-[34px] py-1"
+                            />
+                            <button type="button" onClick={() => saveDetox('reframe', draft)} className="btn-primary text-xs min-h-[34px] px-3 py-1">
+                              Lưu bài tập Tái đóng khung
+                            </button>
+                          </div>
+                        )}
+
+                        {b.id === 'sunk' && (
+                          <div className="space-y-1.5 pt-1">
+                            <div className="flex flex-wrap gap-2 items-center">
+                              <span className="font-semibold">Bắt đầu lại hôm nay, bạn có chọn cách cũ không?</span>
+                              <button type="button" onClick={() => setField(0, 'Không — nên cắt lỗ ngay')} className={`px-2 py-1 border text-xs cursor-pointer ${draft[0]?.startsWith('Không') ? 'border-bad bg-bad-soft font-bold' : 'border-rule'}`}>Không</button>
+                              <button type="button" onClick={() => setField(0, 'Có — vẫn hiệu quả')} className={`px-2 py-1 border text-xs cursor-pointer ${draft[0]?.startsWith('Có') ? 'border-ok bg-ok-soft font-bold' : 'border-rule'}`}>Có</button>
+                            </div>
+                            <input
+                              value={draft[1] ?? ''}
+                              onChange={(e) => setField(1, e.target.value)}
+                              placeholder="Hành động cắt lỗ / chuyển nguồn tốt hơn..."
+                              className="input text-xs min-h-[34px] py-1"
+                            />
+                            <button type="button" onClick={() => saveDetox('sunk_cost', draft)} className="btn-primary text-xs min-h-[34px] px-3 py-1">
+                              Lưu quyết định cắt lỗ
+                            </button>
+                          </div>
+                        )}
+
+                        {b.id !== 'herd' && b.id !== 'framing' && b.id !== 'sunk' && (
+                          <div className="space-y-1.5 pt-1">
+                            <input
+                              value={draft[0] ?? ''}
+                              onChange={(e) => setField(0, e.target.value)}
+                              placeholder="1 hành động cắt bẫy ngay hôm nay..."
+                              className="input text-xs min-h-[34px] py-1"
+                            />
+                            <button type="button" onClick={() => saveDetox('note', draft)} className="btn-primary text-xs min-h-[34px] px-3 py-1">
+                              Lưu nhật ký giải độc
+                            </button>
+                          </div>
+                        )}
+
+                        {detoxSavedMsg && <p className="text-ok font-semibold">{detoxSavedMsg}</p>}
+                      </div>
+                    );
+                  })()}
                 </article>
               );
             })}
           </div>
+          <div className="grid md:grid-cols-2 gap-6 text-xs">
+            <div className="border border-rule p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold">Nhật ký giải độc gần nhất ({state.data_collections.detox_journal.length})</h2>
+              </div>
+              {state.data_collections.detox_journal.length === 0 ? (
+                <p className="text-coal">Chưa có ghi chép giải độc nào. Bấm "Giải độc" ở bất kỳ bẫy nào phía trên.</p>
+              ) : (
+                <ul className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {state.data_collections.detox_journal.slice(0, 6).map((j) => (
+                    <li key={j.id} className="bg-mist p-2 border-l-2 border-cobalt">
+                      <div className="font-bold text-ink">{BIASES.find((x) => x.id === j.bias_id)?.name ?? j.bias_id} · {new Date(j.created_at).toLocaleDateString('vi-VN')}</div>
+                      <div className="text-coal">{j.answers.filter(Boolean).join(' → ')}</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
         </section>
       )}
 
-      {/* 5. OPPORTUNITY COST + SKILL DEBT + TRAJECTORY + 2-MIN VISUALIZATION */}
+      {/* 5. OPPORTUNITY COST + SCREEN TIME LOG + SKILL DEBT + TRAJECTORY + 2-MIN VISUALIZATION */}
       {sec === 'opportunity' && (
         <section className="space-y-6">
           <div className="grid lg:grid-cols-2 gap-6">
@@ -481,8 +662,30 @@ export function Tab6Lab({
               <h2 className="text-base font-bold">Hình dung Visualization 2 phút & Phóng đại Được / Mất</h2>
               <p className="text-xs text-coal">"Thích là một động từ": hành động 5 phút → tạo kết quả → sinh hứng thú. Nhắm mắt 2 phút hình dung rõ 2 kịch bản sau:</p>
               <div className="grid sm:grid-cols-2 gap-2">
-                <textarea rows={2} value={gainText} onChange={(e) => setGainText(e.target.value)} placeholder="ĐƯỢC gì nếu kiên trì đủ 90 ngày?" className="input text-xs" />
-                <textarea rows={2} value={lossText} onChange={(e) => setLossText(e.target.value)} placeholder="MẤT gì nếu tiếp tục trì hoãn thêm 1 năm?" className="input text-xs" />
+                <textarea
+                  rows={2}
+                  value={state.data_collections.visualization_gain}
+                  onChange={(e) =>
+                    onUpdateState((st) => ({
+                      ...st,
+                      data_collections: { ...st.data_collections, visualization_gain: e.target.value },
+                    }))
+                  }
+                  placeholder="ĐƯỢC gì nếu kiên trì đủ 90 ngày?"
+                  className="input text-xs"
+                />
+                <textarea
+                  rows={2}
+                  value={state.data_collections.visualization_loss}
+                  onChange={(e) =>
+                    onUpdateState((st) => ({
+                      ...st,
+                      data_collections: { ...st.data_collections, visualization_loss: e.target.value },
+                    }))
+                  }
+                  placeholder="MẤT gì nếu tiếp tục trì hoãn thêm 1 năm?"
+                  className="input text-xs"
+                />
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-3xl font-bold tabular-nums">
@@ -497,6 +700,62 @@ export function Tab6Lab({
               </div>
               <p className="text-xs text-coal">Đã thực hành: <strong>{state.data_collections.visualization_log.length}</strong> lần.</p>
             </div>
+          </div>
+
+          {/* Screen Time 7-day Log */}
+          <div className="border border-rule p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold">Nhật ký Dopamine / Screen Time clip ngắn (7 ngày gần nhất)</h2>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={16}
+                  step={0.5}
+                  value={todayScreenHrs}
+                  onChange={(e) => setTodayScreenHrs(Number(e.target.value))}
+                  className="input text-xs w-20 min-h-[34px]"
+                  aria-label="Số giờ Screen Time hôm nay"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateState((st) => {
+                      const others = st.data_collections.screen_time_log.filter((x) => x.date !== today);
+                      return {
+                        ...st,
+                        environment_and_bio: { ...st.environment_and_bio, screen_time_hours: todayScreenHrs },
+                        data_collections: {
+                          ...st.data_collections,
+                          screen_time_log: [...others, { date: today, hours: todayScreenHrs }].sort((a, b) => a.date.localeCompare(b.date)).slice(-7),
+                        },
+                      };
+                    })
+                  }
+                  className="btn-secondary text-xs min-h-[34px] px-3 py-1"
+                >
+                  Ghi hôm nay ({todayScreenHrs}h)
+                </button>
+              </div>
+            </div>
+            {state.data_collections.screen_time_log.length === 0 ? (
+              <p className="text-xs text-coal">Chưa có dữ liệu theo dõi. Ghi số giờ clip ngắn hôm nay để theo dõi xu hướng giảm dopamine rẻ.</p>
+            ) : (
+              <div className="grid grid-cols-7 gap-2 items-end h-24 pt-2 border-t border-rule text-center text-xs">
+                {state.data_collections.screen_time_log.slice(-7).map((entry) => {
+                  const barPct = Math.min(100, Math.round((entry.hours / 8) * 100));
+                  return (
+                    <div key={entry.date} className="flex flex-col items-center justify-end h-full gap-1">
+                      <span className="font-semibold tabular-nums">{entry.hours}h</span>
+                      <div className="w-full max-w-[36px] bg-mist border border-rule flex-1 flex items-end">
+                        <div className={`w-full ${entry.hours >= 3 ? 'bg-bad' : entry.hours >= 1.5 ? 'bg-warn' : 'bg-ok'}`} style={{ height: `${Math.max(8, barPct)}%` }} />
+                      </div>
+                      <span className="text-coal">{entry.date.slice(5)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Quantity -> Quality Trajectory & Skill Debt */}
@@ -587,8 +846,33 @@ export function Tab6Lab({
           </div>
 
           <div className="border border-rule p-4 space-y-3">
-            <h2 className="text-base font-bold">Wizard 10 Nguyên tắc Pareto 20/80</h2>
-            <p className="text-xs text-coal">Điền nhanh các ô áp dụng cho Quân Domino hiện tại để cắt 80% việc râu ria ("Let the little bad things happen").</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold">Wizard 10 Nguyên tắc Pareto 20/80</h2>
+                <p className="text-xs text-coal">Điền nhanh các ô áp dụng cho Quân Domino hiện tại để cắt 80% việc râu ria ("Let the little bad things happen").</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const pw = state.data_collections.pareto_wizard;
+                  const parts = [pw.p1, pw.p5, pw.p10].map((x) => (x ?? '').trim()).filter(Boolean);
+                  if (parts.length === 0) {
+                    setParetoMsg('Hãy điền ít nhất nguyên tắc #1, #5 hoặc #10 trước khi tổng hợp.');
+                    return;
+                  }
+                  const summary = `20/80 Domino: ${parts.join(' · ')}`.slice(0, 140);
+                  onUpdateState((st) => ({
+                    ...st,
+                    active_playbook: { ...st.active_playbook, domino_goal: summary },
+                  }));
+                  setParetoMsg(`Đã cập nhật Quân Domino: "${summary}"`);
+                }}
+                className="btn-primary text-xs min-h-[36px] px-3"
+              >
+                Tổng hợp 20/80 → Cập nhật Quân Domino
+              </button>
+            </div>
+            {paretoMsg && <p className="text-xs font-semibold text-ok">{paretoMsg}</p>}
             <div className="grid md:grid-cols-2 gap-3 text-xs">
               {PARETO_10_PRINCIPLES.map((p) => (
                 <div key={p.id} className="border border-rule p-3 space-y-1">

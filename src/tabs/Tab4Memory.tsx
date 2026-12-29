@@ -1,9 +1,9 @@
 // Tab 4 — Xưởng Ghi nhớ & Nén dữ liệu
 // Tools: (a) Active Recall Blank Sheet, (b) Dual-Column Narrow Notes, (c) Bizarre Mnemonics 3-Step Builder,
 // (d) Ebbinghaus Spaced Repetition Queue (24h-3d-7d-30d), (e) Kaizen 6-Minute Rescue Mode, (f) Kumon Micro-Step.
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MindState } from '../state/schema';
-import { createCard, dueCards, nextCheckpointLabel, reviewCard } from '../engine/srs';
+import { createCard, dueCards, formatDueLocal, nextCheckpointLabel, reviewCard } from '../engine/srs';
 import { normalizeKey, upsertByKey } from '../engine/validate';
 import { todayISO, uid } from '../engine/time';
 
@@ -22,6 +22,7 @@ export function Tab4Memory({
   // SRS state
   const due = useMemo(() => dueCards(state.data_collections.spaced_repetition_queue), [state.data_collections.spaced_repetition_queue]);
   const [revealBack, setRevealBack] = useState(false);
+  const [practiceAheadIdx, setPracticeAheadIdx] = useState<number | null>(null);
   const [newFront, setNewFront] = useState('');
   const [newBack, setNewBack] = useState('');
   const [srsMsg, setSrsMsg] = useState('');
@@ -37,6 +38,7 @@ export function Tab4Memory({
   const [noteTitle, setNoteTitle] = useState('');
   const [noteLeft, setNoteLeft] = useState('');
   const [noteRight, setNoteRight] = useState('');
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
 
   // Bizarre Mnemonics 3-Step Builder
   const [mnConcept, setMnConcept] = useState('');
@@ -45,38 +47,46 @@ export function Tab4Memory({
   const [mnScene, setMnScene] = useState('');
   const [mnMsg, setMnMsg] = useState('');
 
-  // Kaizen 6-minute Rescue Timer (2p Active Recall + 2p SRS + 2p Deliberate)
+  // Kaizen 6-minute Rescue Timer (drift-free end timestamp)
   const [kaizenRunning, setKaizenRunning] = useState(false);
   const [kaizenSec, setKaizenSec] = useState(360);
+  const kaizenEndRef = useRef<number | null>(null);
 
   // Kumon Micro-Step
   const [kumonTitle, setKumonTitle] = useState('');
   const [kumonStepsRaw, setKumonStepsRaw] = useState('');
 
   useEffect(() => {
-    if (!kaizenRunning) return;
+    if (!kaizenRunning) {
+      kaizenEndRef.current = null;
+      return;
+    }
+    if (kaizenEndRef.current === null) {
+      kaizenEndRef.current = Date.now() + kaizenSec * 1000;
+    }
     const id = window.setInterval(() => {
-      setKaizenSec((s) => {
-        if (s <= 1) {
-          setKaizenRunning(false);
-          onUpdateState((st) => ({
-            ...st,
-            data_collections: {
-              ...st.data_collections,
-              focus_sessions: [
-                { id: uid('kz'), mode: 'kaizen6' as const, task: 'Kaizen 6 phút cứu nguy', minutes: 6, started_at: new Date().toISOString(), completed: true },
-                ...st.data_collections.focus_sessions,
-              ].slice(0, 100),
-              seinfeld_streak_dates: st.data_collections.seinfeld_streak_dates.includes(today)
-                ? st.data_collections.seinfeld_streak_dates
-                : [...st.data_collections.seinfeld_streak_dates, today],
-            },
-          }));
-          return 0;
-        }
-        return s - 1;
-      });
-    }, 1000);
+      const remaining = Math.max(0, Math.ceil(((kaizenEndRef.current ?? Date.now()) - Date.now()) / 1000));
+      if (remaining <= 0) {
+        kaizenEndRef.current = null;
+        setKaizenRunning(false);
+        setKaizenSec(0);
+        onUpdateState((st) => ({
+          ...st,
+          data_collections: {
+            ...st.data_collections,
+            focus_sessions: [
+              { id: uid('kz'), mode: 'kaizen6' as const, task: 'Kaizen 6 phút cứu nguy', minutes: 6, started_at: new Date().toISOString(), completed: true },
+              ...st.data_collections.focus_sessions,
+            ].slice(0, 100),
+            seinfeld_streak_dates: st.data_collections.seinfeld_streak_dates.includes(today)
+              ? st.data_collections.seinfeld_streak_dates
+              : [...st.data_collections.seinfeld_streak_dates, today],
+          },
+        }));
+      } else {
+        setKaizenSec(remaining);
+      }
+    }, 250);
     return () => window.clearInterval(id);
   }, [kaizenRunning, today, onUpdateState]);
 
@@ -112,11 +122,28 @@ export function Tab4Memory({
 
   const recallOverlap = useMemo(() => {
     if (!compared || !refText.trim()) return null;
-    const refWords = Array.from(new Set(refText.toLowerCase().split(/[\s,.;:!?()]+/).filter((w) => w.length >= 3)));
-    const recSet = new Set(recalledText.toLowerCase().split(/[\s,.;:!?()]+/));
-    const missing = refWords.filter((w) => !recSet.has(w));
-    const hitPct = refWords.length ? Math.round(((refWords.length - missing.length) / refWords.length) * 100) : 0;
-    return { hitPct, missing: missing.slice(0, 20) };
+    const cleanTok = (s: string) => s.normalize('NFC').toLowerCase().replace(/^[.,;:!?()[\]"'«»]+|[.,;:!?()[\]"'«»]+$/gu, '');
+    const recSet = new Set(recalledText.split(/\s+/).map(cleanTok).filter(Boolean));
+    const rawTokens = refText.split(/(\s+)/);
+    const seen = new Set<string>();
+    const missing: string[] = [];
+    let totalKey = 0;
+    let hitKey = 0;
+    const diffTokens = rawTokens.map((tok) => {
+      if (/^\s+$/.test(tok)) return { tok, isWord: false, matched: true };
+      const key = cleanTok(tok);
+      const isKey = key.length >= 2;
+      const matched = !isKey || recSet.has(key);
+      if (isKey && !seen.has(key)) {
+        seen.add(key);
+        totalKey++;
+        if (matched) hitKey++;
+        else missing.push(key);
+      }
+      return { tok, isWord: isKey, matched };
+    });
+    const hitPct = totalKey ? Math.round((hitKey / totalKey) * 100) : 0;
+    return { hitPct, missing: missing.slice(0, 24), diffTokens };
   }, [compared, refText, recalledText]);
 
   const saveRecallGapToSrs = () => {
@@ -138,13 +165,26 @@ export function Tab4Memory({
     e.preventDefault();
     if (!noteTitle.trim() || (!noteLeft.trim() && !noteRight.trim())) return;
     const now = new Date().toISOString();
-    onUpdateState((st) => ({
-      ...st,
-      data_collections: {
-        ...st.data_collections,
-        two_column_notes: [{ id: uid('nt'), title: noteTitle.trim(), left: noteLeft.trim(), right: noteRight.trim(), created_at: now, updated_at: now }, ...st.data_collections.two_column_notes],
-      },
-    }));
+    if (editingNoteId) {
+      onUpdateState((st) => ({
+        ...st,
+        data_collections: {
+          ...st.data_collections,
+          two_column_notes: st.data_collections.two_column_notes.map((n) =>
+            n.id === editingNoteId ? { ...n, title: noteTitle.trim(), left: noteLeft.trim(), right: noteRight.trim(), updated_at: now } : n,
+          ),
+        },
+      }));
+      setEditingNoteId(null);
+    } else {
+      onUpdateState((st) => ({
+        ...st,
+        data_collections: {
+          ...st.data_collections,
+          two_column_notes: [{ id: uid('nt'), title: noteTitle.trim(), left: noteLeft.trim(), right: noteRight.trim(), created_at: now, updated_at: now }, ...st.data_collections.two_column_notes],
+        },
+      }));
+    }
     setNoteTitle('');
     setNoteLeft('');
     setNoteRight('');
@@ -267,8 +307,39 @@ export function Tab4Memory({
               )}
             </div>
           ) : (
-            <div className="callout-ok">
-              Không có thẻ nào quá hạn lúc này. Hệ thống tự nhắc lại đúng 4 mốc cứng: <strong>24 giờ → 3 ngày → 7 ngày → 30 ngày</strong>.
+            <div className="space-y-3">
+              <div className="callout-ok flex flex-wrap items-center justify-between gap-2">
+                <span>Không có thẻ nào quá hạn lúc này. Hệ thống tự nhắc lại đúng 4 mốc cứng: <strong>24 giờ → 3 ngày → 7 ngày → 30 ngày</strong>.</span>
+                {state.data_collections.spaced_repetition_queue.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPracticeAheadIdx(practiceAheadIdx === null ? 0 : (practiceAheadIdx + 1) % state.data_collections.spaced_repetition_queue.length);
+                      setRevealBack(false);
+                    }}
+                    className="btn-secondary text-xs min-h-[34px] px-3 py-1"
+                  >
+                    {practiceAheadIdx === null ? 'Ôn luyện trước hạn (không đổi mốc)' : 'Thẻ tiếp theo'}
+                  </button>
+                )}
+              </div>
+              {practiceAheadIdx !== null && state.data_collections.spaced_repetition_queue[practiceAheadIdx] && (() => {
+                const c = state.data_collections.spaced_repetition_queue[practiceAheadIdx];
+                return (
+                  <div className="border-2 border-cobalt p-4 space-y-3">
+                    <div className="flex items-center justify-between text-xs text-coal">
+                      <span>Chế độ ôn trước hạn (không làm thay đổi lịch Ebbinghaus)</span>
+                      <button type="button" onClick={() => setPracticeAheadIdx(null)} className="underline">Đóng</button>
+                    </div>
+                    <div className="text-base font-bold whitespace-pre-line">{c.front}</div>
+                    {!revealBack ? (
+                      <button type="button" onClick={() => setRevealBack(true)} className="btn-primary text-xs">Lật xem đáp án</button>
+                    ) : (
+                      <div className="text-sm whitespace-pre-line bg-mist p-3 border-l-4 border-cobalt">{c.back}</div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -297,7 +368,7 @@ export function Tab4Memory({
                     <span className="font-medium text-ink">{c.front.slice(0, 90)}</span>
                     <div className="flex items-center gap-2 text-coal">
                       <span className="tag">{nextCheckpointLabel(c)}</span>
-                      <span>{c.due_at ? `Hạn: ${new Date(c.due_at).toLocaleDateString('vi-VN')}` : 'Hoàn tất'}</span>
+                      <span>{c.due_at ? `Hạn: ${formatDueLocal(c.due_at)}` : 'Hoàn tất'}</span>
                     </div>
                   </div>
                 ))}
@@ -336,8 +407,18 @@ export function Tab4Memory({
               {compared && recallOverlap && (
                 <div className="grid sm:grid-cols-2 gap-4 border border-rule p-4 text-xs">
                   <div>
-                    <div className="font-bold mb-1">Tài liệu gốc</div>
-                    <p className="whitespace-pre-line text-coal">{refText}</p>
+                    <div className="font-bold mb-1.5">Đối chiếu trực tiếp (xanh = nhớ · đỏ gạch chân = thiếu)</div>
+                    <p className="whitespace-pre-line leading-relaxed text-ink">
+                      {recallOverlap.diffTokens.map((t, i) =>
+                        !t.isWord ? (
+                          <span key={i}>{t.tok}</span>
+                        ) : t.matched ? (
+                          <span key={i} className="bg-ok-soft text-ok px-0.5">{t.tok}</span>
+                        ) : (
+                          <span key={i} className="bg-bad-soft text-bad underline font-semibold px-0.5">{t.tok}</span>
+                        ),
+                      )}
+                    </p>
                   </div>
                   <div className="space-y-2">
                     <div className="font-bold">Độ phủ từ khóa: <span className="text-cobalt">{recallOverlap.hitPct}%</span></div>
@@ -382,7 +463,20 @@ export function Tab4Memory({
                 <textarea rows={6} value={noteRight} onChange={(e) => setNoteRight(e.target.value)} className="input text-sm font-normal" placeholder="Viết gọn đối xứng với cột trái..." />
               </div>
             </div>
-            <button type="submit" className="btn-primary text-xs">Lưu trang ghi chú 2 cột hẹp</button>
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" className="btn-primary text-xs">
+                {editingNoteId ? 'Cập nhật ghi chú' : 'Lưu trang ghi chú 2 cột hẹp'}
+              </button>
+              {editingNoteId && (
+                <button
+                  type="button"
+                  onClick={() => { setEditingNoteId(null); setNoteTitle(''); setNoteLeft(''); setNoteRight(''); }}
+                  className="btn-ghost text-xs"
+                >
+                  Hủy sửa
+                </button>
+              )}
+            </div>
           </form>
 
           <div className="space-y-4">
@@ -390,18 +484,32 @@ export function Tab4Memory({
               <article key={n.id} className="border-2 border-ink bg-paper p-4 max-w-2xl">
                 <div className="flex items-center justify-between border-b border-rule pb-2 mb-3">
                   <h3 className="font-bold text-base text-ink">{n.title}</h3>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateState((st) => ({
-                        ...st,
-                        data_collections: { ...st.data_collections, two_column_notes: st.data_collections.two_column_notes.filter((x) => x.id !== n.id) },
-                      }))
-                    }
-                    className="text-xs text-coal hover:text-bad"
-                  >
-                    Xóa
-                  </button>
+                  <div className="flex items-center gap-3 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingNoteId(n.id);
+                        setNoteTitle(n.title);
+                        setNoteLeft(n.left);
+                        setNoteRight(n.right);
+                      }}
+                      className="text-cobalt underline font-semibold cursor-pointer"
+                    >
+                      Sửa
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateState((st) => ({
+                          ...st,
+                          data_collections: { ...st.data_collections, two_column_notes: st.data_collections.two_column_notes.filter((x) => x.id !== n.id) },
+                        }))
+                      }
+                      className="text-coal hover:text-bad cursor-pointer"
+                    >
+                      Xóa
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-4 text-sm text-ink divide-x divide-rule">
                   <div className="whitespace-pre-line pr-2">{n.left}</div>
@@ -445,7 +553,22 @@ export function Tab4Memory({
           <div className="grid sm:grid-cols-2 gap-3">
             {state.data_collections.mnemonics_cards.map((m) => (
               <article key={m.id} className="border border-rule p-3 space-y-1 text-xs">
-                <div className="font-bold text-sm text-ink">{m.concept} {m.meaning && <span className="font-normal text-coal">— {m.meaning}</span>}</div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-bold text-sm text-ink">{m.concept} {m.meaning && <span className="font-normal text-coal">— {m.meaning}</span>}</div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateState((st) => ({
+                        ...st,
+                        data_collections: { ...st.data_collections, mnemonics_cards: st.data_collections.mnemonics_cards.filter((x) => x.id !== m.id) },
+                      }))
+                    }
+                    className="text-coal hover:text-bad cursor-pointer shrink-0"
+                    aria-label={`Xóa thẻ ${m.concept}`}
+                  >
+                    Xóa
+                  </button>
+                </div>
                 {m.image && <div className="text-cobalt"><strong>Hình gợi:</strong> {m.image}</div>}
                 <p className="text-ink">{m.bizarre_scene}</p>
               </article>
