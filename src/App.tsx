@@ -75,6 +75,8 @@ export function App() {
     const res = parseImportedState(raw);
     if (!res.ok) throw new Error(res.error);
     setState(res.state);
+    setActiveTab('profile');
+    notify(res.migratedFrom === '1.0' ? 'Đã nhập & nâng cấp hồ sơ v1.0 lên v2.0.' : 'Đã nhập hồ sơ MindOS thành công.', 'ok');
   };
 
   const handleCompleteOnboarding = (draft: MindState) => {
@@ -274,11 +276,13 @@ export function App() {
           }
           onImportState={(next) => {
             setState(next);
+            setActiveTab('profile');
             setSettingsOpen(false);
             notify('Đã nhập hồ sơ MindOS thành công.', 'ok');
           }}
           onWipeAll={() => {
             setState(clearState());
+            setActiveTab('profile');
             setSettingsOpen(false);
             notify('Đã xóa vĩnh viễn toàn bộ dữ liệu cục bộ.', 'warn');
           }}

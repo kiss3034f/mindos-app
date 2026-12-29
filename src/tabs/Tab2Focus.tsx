@@ -436,7 +436,7 @@ export function Tab2Focus({
 
           {timerErr && <p className="text-xs font-semibold text-bad">{timerErr}</p>}
 
-          <div className="flex items-center justify-between py-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 py-2">
             <div>
               <div className="text-xs font-semibold text-coal">{phase === 'work' ? 'Đang tập trung' : 'Giờ nghỉ hồi phục'}</div>
               <div className="text-5xl font-bold tabular-nums tracking-tight" aria-live="off">{mm}:{ss}</div>
