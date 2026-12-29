@@ -41,7 +41,8 @@ export function DataSettingsModal({
   };
 
   const handleImport = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -51,11 +52,24 @@ export function DataSettingsModal({
         setMsg('');
       } else {
         onImportState(res.state);
-        setMsg('Đã nhập hồ sơ thành công.');
+        setMsg(res.migratedFrom === '1.0' ? 'Đã nhập & nâng cấp hồ sơ từ v1.0 lên v2.0.' : 'Đã nhập hồ sơ thành công.');
         setErr('');
       }
+      input.value = '';
     };
     reader.readAsText(file);
+  };
+
+  const handleExportReports = () => {
+    const blob = new Blob([JSON.stringify(state.data_collections.content_reports, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mindos-error-reports-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setMsg('Đã xuất danh sách báo lỗi nội dung (.json).');
+    setErr('');
   };
 
   const reports = state.data_collections.content_reports;
@@ -203,7 +217,12 @@ export function DataSettingsModal({
           </div>
           {reports.length > 0 && (
             <div className="space-y-1.5">
-              <h4 className="text-xs font-bold">Báo lỗi nội dung đã ghi nhận ({reports.length})</h4>
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold">Báo lỗi nội dung đã ghi nhận ({reports.length})</h4>
+                <button type="button" onClick={handleExportReports} className="text-xs underline text-cobalt font-semibold cursor-pointer">
+                  Xuất báo lỗi (.json)
+                </button>
+              </div>
               <ul className="text-xs space-y-1 max-h-32 overflow-y-auto border border-rule p-2 bg-mist">
                 {reports.map((r) => (
                   <li key={r.id}>

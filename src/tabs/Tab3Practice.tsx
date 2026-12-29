@@ -1,6 +1,7 @@
 // Tab 3 — Phòng Thực hành Đọc đề – Feynman – Chavruta (4-Step Locked-Answer Scaffolding + Pre-Test 80/20).
 import React, { useMemo, useState } from 'react';
 import { BLOOM_LABEL, QUESTION_TYPE_LABEL, type Question, type Track } from '../data/types';
+import { getBalancedPretestSet } from '../data/questions';
 import type { ContentReport, MindState } from '../state/schema';
 import { askChavrutaAi } from '../engine/ai';
 import { createCard } from '../engine/srs';
@@ -46,6 +47,8 @@ export function Tab3Practice({
   // Pre-Test 80/20 state
   const [preChoices, setPreChoices] = useState<Record<string, number>>({});
   const [preSubmitted, setPreSubmitted] = useState(false);
+  const [pretestRound, setPretestRound] = useState(0);
+  const [customSavedMsg, setCustomSavedMsg] = useState('');
 
   const filteredPool = useMemo(() => {
     const base = practicePool;
@@ -68,6 +71,7 @@ export function Tab3Practice({
     setSavedMsg('');
     setAiReply('');
     setAiErr('');
+    setCustomSavedMsg('');
   };
 
   const nextQuestion = () => {
@@ -170,16 +174,24 @@ export function Tab3Practice({
     setVariantBack('');
   };
 
-  // Pre-Test 80/20: pick 6 questions from practice pool across topics
-  const pretestItems = useMemo(() => practicePool.slice(0, 6), [practicePool]);
+  // Pre-Test 80/20: balanced 2 L1 + 2 L2 + 2 L3 strictly from practice pool, rotating by round
+  const activeTrack: Track = (state.profile.track as Track) || 'THPT_TLH';
+  const pretestItems = useMemo(() => getBalancedPretestSet(activeTrack, pretestRound), [activeTrack, pretestRound]);
 
   const submitPretest = () => {
     setPreSubmitted(true);
     onUpdateState((st) => {
       let nextErrors = st.data_collections.error_log_20_80;
+      let nextSrs = st.data_collections.spaced_repetition_queue;
       for (const q of pretestItems) {
         if (preChoices[q.id] !== q.answer_index) {
           const key = normalizeKey(q.id + ' ' + q.topic);
+          const card = createCard({
+            front: `[Pre-Test · ${q.subject} · ${q.topic}] ${q.stem.slice(0, 140)}`,
+            back: `${q.options[q.answer_index]} — ${q.explanation}`,
+            source: 'error',
+          });
+          nextSrs = upsertByKey(nextSrs, card).list;
           nextErrors = upsertByKey(
             nextErrors,
             {
@@ -190,21 +202,68 @@ export function Tab3Practice({
               topic: q.topic,
               track: (st.profile.track as Track) || '',
               bloom_level: q.bloom_level,
-              root_cause: 'foundation',
+              root_cause: q.bloom_level === 1 ? 'foundation' : 'reasoning',
               origin: 'pretest',
               unsure: false,
               note: 'Phát hiện lỗ hổng qua Pre-Test 80/20 — cần học đúng chuyên đề này.',
               occurrences: 1,
               created_at: new Date().toISOString(),
               last_seen_at: new Date().toISOString(),
+              srs_card_id: card.id,
               resolved: false,
             },
             (ex) => ({ ...ex, occurrences: ex.occurrences + 1, last_seen_at: new Date().toISOString(), resolved: false }),
           ).list;
         }
       }
-      return { ...st, data_collections: { ...st.data_collections, error_log_20_80: nextErrors } };
+      return {
+        ...st,
+        data_collections: {
+          ...st.data_collections,
+          error_log_20_80: nextErrors,
+          spaced_repetition_queue: nextSrs,
+        },
+      };
     });
+  };
+
+  const saveCustomError = () => {
+    if (!customStem.trim()) return;
+    const topic = customTopic.trim() || 'Đề tự dán';
+    const key = normalizeKey(`${topic} ${customStem.slice(0, 120)}`);
+    const card = createCard({
+      front: `[Đề tự dán · ${topic}] ${customStem.trim().slice(0, 140)}`,
+      back: `Suy luận/Lưu ý: ${reasoning.trim()} ${feynmanText.trim() ? `· Feynman: ${feynmanText.trim()}` : ''}`,
+      source: 'error',
+    });
+    onUpdateState((st) => ({
+      ...st,
+      data_collections: {
+        ...st.data_collections,
+        spaced_repetition_queue: upsertByKey(st.data_collections.spaced_repetition_queue, card).list,
+        error_log_20_80: upsertByKey(
+          st.data_collections.error_log_20_80,
+          {
+            id: uid('err'),
+            key,
+            text: `[Tự dán] ${customStem.trim().slice(0, 120)}`,
+            topic,
+            track: (st.profile.track as Track) || '',
+            root_cause: 'unclassified',
+            origin: 'practice',
+            unsure: true,
+            note: `Khóa dữ kiện: ${lockedGivens.trim()} | Bẫy: ${lockedTrap.trim()} | Suy luận: ${reasoning.trim()}`,
+            occurrences: 1,
+            created_at: new Date().toISOString(),
+            last_seen_at: new Date().toISOString(),
+            srs_card_id: card.id,
+            resolved: false,
+          },
+          (ex) => ({ ...ex, occurrences: ex.occurrences + 1, last_seen_at: new Date().toISOString(), resolved: false }),
+        ).list,
+      },
+    }));
+    setCustomSavedMsg('Đã ghi đề tự dán vào Sổ Lỗi Sai 20/80 & lên lịch ôn Ebbinghaus (+24h).');
   };
 
   return (
@@ -293,12 +352,19 @@ export function Tab3Practice({
               </article>
             );
           })}
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             {!preSubmitted ? (
               <button type="button" onClick={submitPretest} className="btn-primary">Chấm Pre-Test & Lọc lỗ hổng 20%</button>
             ) : (
-              <button type="button" onClick={() => { setPreChoices({}); setPreSubmitted(false); }} className="btn-secondary">Làm lại Pre-Test</button>
+              <button type="button" onClick={() => { setPreChoices({}); setPreSubmitted(false); }} className="btn-secondary">Làm lại bộ đề này</button>
             )}
+            <button
+              type="button"
+              onClick={() => { setPretestRound((r) => r + 1); setPreChoices({}); setPreSubmitted(false); }}
+              className="btn-ghost text-xs"
+            >
+              Đổi bộ đề Pre-Test mới (bộ #{pretestRound + 2})
+            </button>
           </div>
         </section>
       )}
@@ -413,12 +479,15 @@ export function Tab3Practice({
               </div>
               <button
                 type="button"
-                disabled={lockedGivens.trim().length < 4}
+                disabled={lockedGivens.trim().length < 4 || (subMode === 'custom' && customStem.trim().length < 8)}
                 onClick={() => setStep(2)}
                 className="btn-primary"
               >
                 Đã khóa dữ kiện → Sang Bước 2 (Truy vấn Socrates)
               </button>
+              {subMode === 'custom' && customStem.trim().length < 8 && (
+                <p className="text-xs text-warn font-medium">Hãy dán nội dung đề bài (tối thiểu 8 ký tự) ở phía trên trước khi mở Bước 2.</p>
+              )}
             </div>
           )}
 
@@ -544,6 +613,15 @@ export function Tab3Practice({
                 {aiErr && <p className="text-bad font-semibold">{aiErr}</p>}
                 {aiReply && <div className="whitespace-pre-line bg-mist p-3 border border-rule text-ink">{aiReply}</div>}
               </div>
+
+              {subMode === 'custom' && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button type="button" onClick={saveCustomError} className="btn-secondary text-xs min-h-[36px] px-3">
+                    Ghi lỗi đề tự dán vào Sổ Lỗi Sai + Lịch Ebbinghaus
+                  </button>
+                  {customSavedMsg && <span className="text-xs font-semibold text-ok">{customSavedMsg}</span>}
+                </div>
+              )}
 
               <button type="button" onClick={() => setStep(4)} className="btn-primary">
                 Sang Bước 4: Tự sinh câu hỏi biến thể → Lưu lịch Ebbinghaus

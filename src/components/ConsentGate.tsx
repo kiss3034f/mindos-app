@@ -24,7 +24,8 @@ export function ConsentGate({
     ageBand !== '' && agreeTerms && (ageBand !== '13-15' || guardianAck);
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -32,6 +33,8 @@ export function ConsentGate({
         onImport(String(reader.result ?? ''));
       } catch (err) {
         setImportErr(err instanceof Error ? err.message : 'Không đọc được tệp.');
+      } finally {
+        input.value = '';
       }
     };
     reader.readAsText(file);
@@ -41,7 +44,7 @@ export function ConsentGate({
     <main className="min-h-screen bg-paper text-ink px-4 py-10">
       <div className="max-w-3xl mx-auto space-y-8">
         <header className="border-b-2 border-ink pb-6">
-          <p className="text-sm font-semibold text-cobalt mb-2">MindOS v1.0 · Hệ điều hành 4 tầng</p>
+          <p className="text-sm font-semibold text-cobalt mb-2">MindOS v2.0 · Hệ điều hành 4 tầng</p>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight leading-tight">
             Hệ điều hành Tư duy Học tập Cá nhân hóa
           </h1>

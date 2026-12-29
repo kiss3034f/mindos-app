@@ -28,6 +28,22 @@ export function getDiagnosticSet(track: Track): Question[] {
   return [...pick(1), ...pick(2), ...pick(3)];
 }
 
+/** 6-item balanced Pre-Test 80/20 (2 L1, 2 L2, 2 L3) from practice pool, rotating by roundOffset. */
+export function getBalancedPretestSet(track: Track, roundOffset = 0): Question[] {
+  const pool = getPracticePool(track);
+  const pick = (lvl: BloomLevel) => {
+    const items = pool.filter((q) => q.bloom_level === lvl);
+    if (items.length === 0) return [];
+    const start = (Math.max(0, roundOffset) * 2) % items.length;
+    const out: Question[] = [];
+    for (let i = 0; i < Math.min(2, items.length); i++) {
+      out.push(items[(start + i) % items.length]);
+    }
+    return out;
+  };
+  return [...pick(1), ...pick(2), ...pick(3)];
+}
+
 export function computeBankStats(): BankStats {
   const tracks: [Track, string, Question[]][] = [
     ['THPT_TLH', 'THPT Toán – Lí – Hóa', THPT_QUESTIONS],

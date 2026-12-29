@@ -108,6 +108,7 @@ export function Onboarding({
     if (e1) return setError(`Điểm tự khai: ${e1}`);
     const e2 = validateScore(track, targetScore);
     if (e2) return setError(`Điểm mục tiêu: ${e2}`);
+    if (targetScore < selfScore) return setError('Điểm mục tiêu nên lớn hơn hoặc bằng điểm tự khai hiện tại.');
     if (!bigWhy.trim()) return setError('Hãy ghi ít nhất 1 câu "Big Why" — lý do bạn thực sự cần đạt mục tiêu này.');
     setError('');
     setStage(2);

@@ -58,7 +58,7 @@ export function Tab5Errors({
     e.preventDefault();
     if (!newErrText.trim()) return;
     const key = normalizeKey(`${newErrTopic} ${newErrText}`);
-    let wasDup = false;
+    const isDup = state.data_collections.error_log_20_80.some((x) => x.key === key);
     onUpdateState((st) => {
       const card = createCard({
         front: `[Lỗi sai · ${newErrTopic.trim() || 'Chung'}] ${newErrText.trim()}`,
@@ -85,7 +85,6 @@ export function Tab5Errors({
         },
         (ex) => ({ ...ex, occurrences: ex.occurrences + 1, last_seen_at: new Date().toISOString(), resolved: false }),
       );
-      wasDup = up.duplicate;
       return {
         ...st,
         data_collections: {
@@ -95,7 +94,7 @@ export function Tab5Errors({
         },
       };
     });
-    setErrMsg(wasDup ? 'Lỗi này đã có trong sổ — đã tự tăng số lần lặp (+1) thay vì tạo bản trùng.' : 'Đã thêm vào Sổ Lỗi Sai 20/80 & lên lịch ôn Ebbinghaus.');
+    setErrMsg(isDup ? 'Lỗi này đã có trong sổ — đã tự tăng số lần lặp (+1) thay vì tạo bản trùng.' : 'Đã thêm vào Sổ Lỗi Sai 20/80 & lên lịch ôn Ebbinghaus (+24h).');
     setNewErrText('');
     setNewErrNote('');
   };
@@ -125,11 +124,18 @@ export function Tab5Errors({
 
     onUpdateState((st) => {
       let nextErrors = st.data_collections.error_log_20_80;
+      let nextSrs = st.data_collections.spaced_repetition_queue;
       for (const a of answers) {
         if (!a.correct || a.unsure) {
           const q = holdoutPool.find((x) => x.id === a.question_id);
           if (!q) continue;
           const key = normalizeKey(q.id + ' ' + q.topic);
+          const card = createCard({
+            front: `[Holdout · ${q.subject} · ${q.topic}] ${q.stem.slice(0, 140)}`,
+            back: `${q.options[q.answer_index]} — ${q.explanation}`,
+            source: 'error',
+          });
+          nextSrs = upsertByKey(nextSrs, card).list;
           nextErrors = upsertByKey(
             nextErrors,
             {
@@ -140,13 +146,14 @@ export function Tab5Errors({
               topic: q.topic,
               track: (st.profile.track as Track) || '',
               bloom_level: q.bloom_level,
-              root_cause: 'unclassified',
+              root_cause: q.bloom_level === 1 ? 'foundation' : 'reasoning',
               origin: 'holdout',
               unsure: a.unsure,
               note: q.explanation,
               occurrences: 1,
               created_at: new Date().toISOString(),
               last_seen_at: new Date().toISOString(),
+              srs_card_id: card.id,
               resolved: false,
             },
             (ex) => ({ ...ex, occurrences: ex.occurrences + 1, last_seen_at: new Date().toISOString(), resolved: false }),
@@ -159,6 +166,7 @@ export function Tab5Errors({
           ...st.data_collections,
           holdout_test_history: [run, ...st.data_collections.holdout_test_history].slice(0, 30),
           error_log_20_80: nextErrors,
+          spaced_repetition_queue: nextSrs,
         },
       };
     });

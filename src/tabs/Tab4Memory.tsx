@@ -31,6 +31,7 @@ export function Tab4Memory({
   const [hiddenRef, setHiddenRef] = useState(false);
   const [recalledText, setRecalledText] = useState('');
   const [compared, setCompared] = useState(false);
+  const [recallMsg, setRecallMsg] = useState('');
 
   // Dual-Column Narrow Notes
   const [noteTitle, setNoteTitle] = useState('');
@@ -85,13 +86,12 @@ export function Tab4Memory({
     e.preventDefault();
     if (!newFront.trim() || !newBack.trim()) return;
     const card = createCard({ front: newFront.trim(), back: newBack.trim(), source: 'manual' });
-    let wasDup = false;
+    const isDup = state.data_collections.spaced_repetition_queue.some((c) => c.key === card.key);
     onUpdateState((st) => {
       const up = upsertByKey(st.data_collections.spaced_repetition_queue, card);
-      wasDup = up.duplicate;
       return { ...st, data_collections: { ...st.data_collections, spaced_repetition_queue: up.list } };
     });
-    setSrsMsg(wasDup ? 'Thẻ này đã tồn tại (đã chặn trùng lặp).' : 'Đã thêm thẻ mới — lịch ôn mốc 1 sau 24 giờ.');
+    setSrsMsg(isDup ? 'Thẻ này đã tồn tại (đã chặn trùng lặp).' : 'Đã thêm thẻ mới — lịch ôn mốc 1 sau 24 giờ.');
     setNewFront('');
     setNewBack('');
   };
@@ -126,11 +126,12 @@ export function Tab4Memory({
       back: refText.trim(),
       source: 'recall',
     });
+    const isDup = state.data_collections.spaced_repetition_queue.some((c) => c.key === card.key);
     onUpdateState((st) => ({
       ...st,
       data_collections: { ...st.data_collections, spaced_repetition_queue: upsertByKey(st.data_collections.spaced_repetition_queue, card).list },
     }));
-    setSrsMsg('Đã lưu phần thiếu vào hàng đợi Ebbinghaus.');
+    setRecallMsg(isDup ? 'Thẻ Active Recall này đã có trong hàng đợi.' : 'Đã lưu vào hàng đợi Ebbinghaus (mốc đầu sau 24 giờ).');
   };
 
   const saveTwoColNote = (e: React.FormEvent) => {
@@ -153,7 +154,7 @@ export function Tab4Memory({
     e.preventDefault();
     if (!mnConcept.trim() || !mnScene.trim()) return;
     const key = normalizeKey(mnConcept);
-    let wasDup = false;
+    const isDup = state.data_collections.mnemonics_cards.some((m) => m.key === key);
     onUpdateState((st) => {
       const up = upsertByKey(st.data_collections.mnemonics_cards, {
         id: uid('mn'),
@@ -164,7 +165,6 @@ export function Tab4Memory({
         bizarre_scene: mnScene.trim(),
         created_at: new Date().toISOString(),
       });
-      wasDup = up.duplicate;
       const srsCard = createCard({
         front: `[Hình ảnh kỳ dị] ${mnConcept.trim()}`,
         back: `${mnMeaning.trim()} · Cảnh nhớ: ${mnScene.trim()}`,
@@ -179,7 +179,7 @@ export function Tab4Memory({
         },
       };
     });
-    setMnMsg(wasDup ? 'Khái niệm này đã có thẻ liên kết.' : 'Đã lưu thẻ hình ảnh kỳ dị & đồng bộ vào lịch ôn Ebbinghaus.');
+    setMnMsg(isDup ? 'Khái niệm này đã có thẻ liên kết (đã chặn trùng lặp).' : 'Đã lưu thẻ hình ảnh kỳ dị & đồng bộ vào lịch ôn Ebbinghaus.');
     setMnConcept('');
     setMnMeaning('');
     setMnImage('');
@@ -332,6 +332,7 @@ export function Tab4Memory({
                 <button type="button" onClick={() => setCompared(true)} className="btn-primary">So sánh đối chiếu phần thiếu</button>
                 <button type="button" onClick={saveRecallGapToSrs} className="btn-secondary">Lưu thành thẻ Ebbinghaus</button>
               </div>
+              {recallMsg && <p className="text-xs font-semibold text-ok">{recallMsg}</p>}
               {compared && recallOverlap && (
                 <div className="grid sm:grid-cols-2 gap-4 border border-rule p-4 text-xs">
                   <div>

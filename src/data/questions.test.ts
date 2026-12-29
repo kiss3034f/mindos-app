@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ALL_QUESTIONS, computeBankStats, getDiagnosticSet, getHoldoutPool, getPracticePool } from './questions';
+import { ALL_QUESTIONS, computeBankStats, getBalancedPretestSet, getDiagnosticSet, getHoldoutPool, getPracticePool } from './questions';
 import type { Track } from './types';
 
 describe('Question Bank Integrity (Steps 1–4 of 5-Step Data Pipeline)', () => {
@@ -33,6 +33,25 @@ describe('Question Bank Integrity (Steps 1–4 of 5-Step Data Pipeline)', () => 
       }
       expect(getPracticePool(track)).toHaveLength(24);
       expect(getHoldoutPool(track)).toHaveLength(6);
+    }
+  });
+
+  it('builds balanced rotating Pre-Test 80/20 sets strictly from practice pool', () => {
+    for (const track of ['THPT_TLH', 'IELTS', 'SKILL'] as Track[]) {
+      const holdoutIds = new Set(getHoldoutPool(track).map((q) => q.id));
+      const r0 = getBalancedPretestSet(track, 0);
+      const r1 = getBalancedPretestSet(track, 1);
+      expect(r0).toHaveLength(6);
+      expect(r1).toHaveLength(6);
+      expect(r0.filter((q) => q.bloom_level === 1)).toHaveLength(2);
+      expect(r0.filter((q) => q.bloom_level === 2)).toHaveLength(2);
+      expect(r0.filter((q) => q.bloom_level === 3)).toHaveLength(2);
+      expect(r1.filter((q) => q.bloom_level === 1)).toHaveLength(2);
+      expect(r1.filter((q) => q.bloom_level === 2)).toHaveLength(2);
+      expect(r1.filter((q) => q.bloom_level === 3)).toHaveLength(2);
+      expect(r0.some((q) => holdoutIds.has(q.id))).toBe(false);
+      expect(r1.some((q) => holdoutIds.has(q.id))).toBe(false);
+      expect(r0.map((q) => q.id)).not.toEqual(r1.map((q) => q.id));
     }
   });
 
