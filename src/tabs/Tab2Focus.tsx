@@ -1,7 +1,4 @@
-// Tab 2 — Trạm Tập trung & Time Blocking
-// Includes: Auto Time Blocks, Print Visual Planner, Zanshin Ritual, 3-Mode Focus Timer,
-// Water-Filter Cognitive Load, Interoception (Calm / Alert), Sticky Monkey Inbox,
-// Seinfeld 30-day Grid + Loss Aversion Pledge (x2 penalty), Sabbath-first Sprint, Digital Minimalism & 6-Level Ladder.
+// Tab 2 — Trạm Tập trung & Time Blocking (Circular Focus Timer Hero + Collapsible Companion Cards).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { MindState } from '../state/schema';
 import { buildTimeBlocks } from '../engine/schedule';
@@ -9,14 +6,25 @@ import { filterLoad } from '../engine/filter';
 import { galpin } from '../engine/water';
 import { addDaysISO, todayISO, uid } from '../engine/time';
 import { DIGITAL_MINIMALISM_4, FOCUS_LADDER_6 } from '../data/knowledge';
+import { Accordion } from '../components/Common';
+import {
+  IconCheck,
+  IconChevronDown,
+  IconDroplet,
+  IconPause,
+  IconPlay,
+  IconPrinter,
+  IconReset,
+} from '../components/Icons';
 
-type TimerMode = 'parkinson20' | 'p30_5' | 'block50_10' | 'block90_20';
+export type TimerMode = 'parkinson20' | 'kaizen6' | 'p30_5' | 'block50_10' | 'block90_20';
 
 const TIMER_CONFIG: Record<TimerMode, { label: string; workMin: number; breakMin: number; desc: string }> = {
   parkinson20: { label: 'Parkinson 20p', workMin: 20, breakMin: 5, desc: 'Ép deadline ngắn — bắt buộc nhập 1 đầu việc siêu cụ thể.' },
-  p30_5: { label: 'Hẹn giờ 30 / 5', workMin: 30, breakMin: 5, desc: 'Chống học giả vờ, giữ nhịp tỉnh táo.' },
+  kaizen6: { label: 'Kaizen 6p', workMin: 6, breakMin: 2, desc: 'Khởi động 6 phút siêu nhẹ để phá ma sát và cứu chuỗi Seinfeld.' },
+  p30_5: { label: 'Hẹn giờ 30 / 5', workMin: 30, breakMin: 5, desc: 'Chống học giả vờ, giữ nhịp tỉnh táo đều đặn.' },
   block50_10: { label: 'Block 50 / 10', workMin: 50, breakMin: 10, desc: 'Deep Work tỷ lệ làm/nghỉ ~80/20.' },
-  block90_20: { label: 'Block 90 / 20', workMin: 90, breakMin: 20, desc: 'Khối siêu tập trung 1 chu kỳ BRAC (nghỉ sâu 20p sau đó).' },
+  block90_20: { label: 'Block 90 / 20', workMin: 90, breakMin: 20, desc: 'Khối siêu tập trung 1 chu kỳ BRAC (nghỉ sâu 20p).' },
 };
 
 const INTERO_PHASES: Record<'calm' | 'alert', { label: string; sec: number }[]> = {
@@ -33,30 +41,61 @@ const INTERO_PHASES: Record<'calm' | 'alert', { label: string; sec: number }[]> 
 };
 
 const WEEKDAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+const RING_RADIUS = 96;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export function Tab2Focus({
   state,
   onUpdateState,
+  initialMode,
+  initialDistractionFree = false,
+  initialZanshinOpen = false,
+  launchNonce = 0,
+  embedded = false,
 }: {
   state: MindState;
-  onUpdateState: (updater: (prev: MindState) => MindState) => void;
+  onUpdateState: (updater: (prev: MindState) => MindState, immediate?: boolean) => void;
+  initialMode?: TimerMode;
+  initialDistractionFree?: boolean;
+  initialZanshinOpen?: boolean;
+  launchNonce?: number;
+  embedded?: boolean;
 }) {
   const blocks = useMemo(() => buildTimeBlocks(state), [state]);
   const today = todayISO();
 
-  // Zanshin Ritual
+  // Distraction-free Zen mode (auto-enabled when launched from Intent Launcher #1)
+  const [distractionFree, setDistractionFree] = useState(initialDistractionFree);
+
+  // Zanshin Ritual (inline collapsible toggle inside timer card)
+  const [zanshinOpen, setZanshinOpen] = useState(initialZanshinOpen);
   const [zanshinChecked, setZanshinChecked] = useState<Record<number, boolean>>({});
   const [newRitual, setNewRitual] = useState('');
 
   // Timer (drift-free end timestamp)
-  const [mode, setMode] = useState<TimerMode>('parkinson20');
+  const [mode, setMode] = useState<TimerMode>(initialMode ?? 'parkinson20');
   const [taskInput, setTaskInput] = useState('');
   const [running, setRunning] = useState(false);
   const [phase, setPhase] = useState<'work' | 'break'>('work');
-  const [secondsLeft, setSecondsLeft] = useState(TIMER_CONFIG.parkinson20.workMin * 60);
+  const [secondsLeft, setSecondsLeft] = useState(TIMER_CONFIG[initialMode ?? 'parkinson20'].workMin * 60);
   const endAtRef = useRef<number | null>(null);
   const [timerErr, setTimerErr] = useState('');
   const [pledgeSavedMsg, setPledgeSavedMsg] = useState('');
+
+  // Apply preset when launched explicitly from Hôm nay / Kho Phương pháp
+  useEffect(() => {
+    if (launchNonce === 0) return;
+    if (initialMode && !running) {
+      endAtRef.current = null;
+      setMode(initialMode);
+      setPhase('work');
+      setSecondsLeft(TIMER_CONFIG[initialMode].workMin * 60);
+      setTimerErr('');
+    }
+    setDistractionFree(Boolean(initialDistractionFree));
+    if (initialZanshinOpen) setZanshinOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [launchNonce]);
 
   // Interoception phase-timed pacer
   const [interoMode, setInteroMode] = useState<'calm' | 'alert' | null>(null);
@@ -83,12 +122,15 @@ export function Tab2Focus({
   const continuousMin = state.environment_and_bio.continuous_study_min ?? 0;
   const hydrationCue = useMemo(() => galpin(state.environment_and_bio.weight_kg || 55), [state.environment_and_bio.weight_kg]);
 
-  // Today total deep work minutes from logged sessions
   const todayLoggedMin = useMemo(() => {
     return state.data_collections.focus_sessions
       .filter((s) => s.started_at.slice(0, 10) === today)
       .reduce((acc, s) => acc + s.minutes, 0);
   }, [state.data_collections.focus_sessions, today]);
+
+  const totalPhaseSec = (phase === 'work' ? TIMER_CONFIG[mode].workMin : TIMER_CONFIG[mode].breakMin) * 60;
+  const ringProgress = Math.max(0, Math.min(1, secondsLeft / Math.max(1, totalPhaseSec)));
+  const dashOffset = RING_CIRCUMFERENCE * (1 - ringProgress);
 
   const activeElapsedMin = phase === 'work' ? Math.max(0, Math.floor((TIMER_CONFIG[mode].workMin * 60 - secondsLeft) / 60)) : 0;
   const load = filterLoad(continuousMin + activeElapsedMin, todayLoggedMin + activeElapsedMin);
@@ -212,14 +254,13 @@ export function Tab2Focus({
           ? st.data_collections.seinfeld_streak_dates
           : [...st.data_collections.seinfeld_streak_dates, today],
       },
-    }));
+    }), true);
     setSecondsLeft(TIMER_CONFIG[mode].workMin * 60);
   };
 
   const mm = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const ss = String(secondsLeft % 60).padStart(2, '0');
 
-  // Seinfeld 30-day grid (last 29 days + today)
   const streakDays = useMemo(() => {
     const arr: string[] = [];
     for (let i = 29; i >= 0; i--) arr.push(addDaysISO(today, -i));
@@ -273,6 +314,9 @@ export function Tab2Focus({
 
   const dmChecks = state.data_collections.checklists.digital_minimalism ?? {};
   const ladderChecks = state.data_collections.checklists.focus_ladder ?? {};
+  const dmDoneCount = DIGITAL_MINIMALISM_4.filter((d) => dmChecks[String(d.level)]).length;
+  const ladderDoneCount = FOCUS_LADDER_6.filter((f) => ladderChecks[String(f.level)]).length;
+  const zanshinDoneCount = state.active_playbook.zanshin_ritual.filter((_, i) => zanshinChecked[i]).length;
 
   const toggleChecklist = (group: string, id: string) => {
     onUpdateState((st) => ({
@@ -288,286 +332,368 @@ export function Tab2Focus({
   };
 
   return (
-    <div className="space-y-8">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-4">
+    <div className="space-y-6">
+      {/* Header */}
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Trạm Tập trung & Time Blocking</h1>
-          <p className="text-sm text-coal mt-1">Single-task tuyệt đối · Chống Switching Cost · Hôm nay đã học sâu: <strong>{todayLoggedMin} phút</strong></p>
-        </div>
-        <button type="button" onClick={() => window.print()} className="btn-secondary text-xs no-print">
-          In Visual Planner dán bàn học
-        </button>
-      </header>
-
-      {/* Auto Time Blocking + Sabbath Sin-wave */}
-      <section className="grid lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 border border-rule p-4 space-y-3">
-          <h2 className="text-base font-bold">Lịch Time Blocking tự động (theo giờ vàng Attention)</h2>
-          {blocks.length === 0 ? (
-            <p className="text-sm text-coal">Chưa có khung giờ rảnh. Hãy bổ sung trong phần Khảo sát hoặc thêm lịch.</p>
+          {!embedded ? (
+            <h1 className="text-2xl font-bold text-heading tracking-tight">Trạm Tập trung & Time Blocking</h1>
           ) : (
-            <div className="divide-y divide-rule border border-rule">
-              {blocks.map((b) => (
-                <div key={b.id} className="p-3 space-y-1 text-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-3">
-                      <span className="font-bold tabular-nums">{b.start}–{b.end}</span>
-                      <span className={`tag ${b.kind === 'deep' ? 'border-cobalt text-cobalt bg-cobalt-soft' : b.kind === 'micro' ? 'border-ok text-ok bg-ok-soft' : ''}`}>
-                        {b.goldenHour ? 'Giờ vàng' : b.modeHint}
-                      </span>
-                    </div>
-                    <div className="font-medium text-ink">{b.activity}</div>
-                  </div>
-                  {b.overlapWarning && (
-                    <div className="text-xs text-bad font-semibold">⚠ {b.overlapWarning}</div>
-                  )}
-                </div>
-              ))}
-            </div>
+            <h2 className="text-lg font-bold text-heading tracking-tight">Trạm Tập trung (Parkinson 20p / Kaizen 6p / Deep Work)</h2>
           )}
-        </div>
-
-        {/* Sabbath-first Sin-wave planner */}
-        <div className="border border-rule p-4 space-y-3">
-          <h2 className="text-base font-bold">Nhịp hình sin: Nghỉ trước – Cày sau</h2>
-          <p className="text-xs text-coal">Khóa 1 ngày <strong>Nghỉ tuyệt đối (Sabbath)</strong> trước, sau đó chọn các ngày <strong>Sprint</strong> để chống Burnout.</p>
-          <div className="flex gap-1.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setWeekPickMode('sabbath')}
-              className={`px-2.5 py-1 border font-semibold cursor-pointer ${weekPickMode === 'sabbath' ? 'bg-ok text-paper border-ok' : 'border-rule text-coal'}`}
-            >
-              Đặt Sabbath
-            </button>
-            <button
-              type="button"
-              onClick={() => setWeekPickMode('sprint')}
-              className={`px-2.5 py-1 border font-semibold cursor-pointer ${weekPickMode === 'sprint' ? 'bg-cobalt text-paper border-cobalt' : 'border-rule text-coal'}`}
-            >
-              Đặt Sprint
-            </button>
-          </div>
-          <div className="grid grid-cols-7 gap-1 text-center text-xs">
-            {WEEKDAYS.map((w, idx) => {
-              const isSabbath = state.active_playbook.sabbath_day === idx;
-              const isSprint = state.active_playbook.sprint_days.includes(idx);
-              return (
-                <button
-                  key={w}
-                  type="button"
-                  onClick={() =>
-                    onUpdateState((st) => {
-                      if (weekPickMode === 'sabbath') {
-                        return {
-                          ...st,
-                          active_playbook: {
-                            ...st.active_playbook,
-                            sabbath_day: isSabbath ? null : idx,
-                            sprint_days: st.active_playbook.sprint_days.filter((d) => d !== idx),
-                          },
-                        };
-                      }
-                      if (isSabbath) return st;
-                      const nextSprint = isSprint
-                        ? st.active_playbook.sprint_days.filter((d) => d !== idx)
-                        : [...st.active_playbook.sprint_days, idx].sort();
-                      return {
-                        ...st,
-                        active_playbook: { ...st.active_playbook, sprint_days: nextSprint },
-                      };
-                    })
-                  }
-                  className={`py-2 border font-semibold cursor-pointer ${
-                    isSabbath
-                      ? 'bg-ok text-paper border-ok'
-                      : isSprint
-                      ? 'bg-cobalt text-paper border-cobalt'
-                      : 'border-rule hover:border-ink'
-                  }`}
-                >
-                  {w}
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-xs text-coal">
-            {state.active_playbook.sabbath_day !== null
-              ? `Sabbath: ${WEEKDAYS[state.active_playbook.sabbath_day]}`
-              : 'Chưa khóa ngày Sabbath'}
-            {' · '}
-            Sprint ({state.active_playbook.sprint_days.length} ngày):{' '}
-            {state.active_playbook.sprint_days.length > 0
-              ? state.active_playbook.sprint_days.map((d) => WEEKDAYS[d]).join(', ')
-              : 'Chưa chọn'}
+          <p className="text-sm text-muted mt-1">
+            Single-task tuyệt đối · Hôm nay đã học sâu: <strong className="text-heading">{todayLoggedMin} phút</strong>
           </p>
         </div>
-      </section>
+        <div className="flex flex-wrap items-center gap-2 no-print">
+          <button
+            type="button"
+            aria-pressed={distractionFree}
+            onClick={() => setDistractionFree((v) => !v)}
+            className={`text-xs min-h-[38px] ${distractionFree ? 'btn-primary' : 'btn-secondary'}`}
+          >
+            {distractionFree ? '✓ Đang bật: Không xao nhãng' : 'Chế độ Không xao nhãng'}
+          </button>
+          <button type="button" onClick={() => window.print()} className="btn-secondary text-xs min-h-[38px]">
+            <IconPrinter className="w-4 h-4 text-muted" />
+            In Visual Planner
+          </button>
+        </div>
+      </header>
 
-      {/* Zanshin Ritual + Focus Timer + Water Filter + Interoception */}
-      <section className="grid lg:grid-cols-2 gap-6">
-        {/* Focus Timer & Water Filter */}
-        <div className="border-2 border-ink p-5 space-y-4">
-          <div className="flex flex-wrap gap-1.5">
-            {(Object.keys(TIMER_CONFIG) as TimerMode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => switchMode(m)}
-                className={`px-3 py-1.5 text-xs font-semibold border cursor-pointer ${
-                  mode === m ? 'bg-ink text-paper border-ink' : 'border-rule text-coal hover:border-ink'
-                }`}
-              >
-                {TIMER_CONFIG[m].label}
-              </button>
-            ))}
+      {/* Primary Focus Studio (Centered single column in distraction-free mode) */}
+      <section className={distractionFree ? 'max-w-2xl mx-auto space-y-4' : 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start'}>
+        {/* LEFT CENTERPIECE: Circular Focus Timer Card */}
+        <div className={`${distractionFree ? '' : 'lg:col-span-7'} card p-6 space-y-5`}>
+          {/* Mode Switcher Pills */}
+          <div className="space-y-2 text-center">
+            <div className="inline-flex flex-wrap justify-center gap-1 p-1 rounded-xl bg-subtle border border-rule">
+              {(Object.keys(TIMER_CONFIG) as TimerMode[]).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => switchMode(m)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                    mode === m ? 'bg-card text-brand shadow-card' : 'text-body hover:text-heading'
+                  }`}
+                >
+                  {TIMER_CONFIG[m].label}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-muted">{TIMER_CONFIG[mode].desc}</p>
           </div>
-          <p className="text-xs text-coal">{TIMER_CONFIG[mode].desc}</p>
 
-          <div>
-            <label htmlFor="focus-task" className="label text-xs">Đầu việc siêu cụ thể cho phiên này</label>
+          {/* Circular Focus Ring SVG */}
+          <div className="flex justify-center py-2">
+            <div className="relative w-[224px] h-[224px] flex items-center justify-center">
+              <svg className="w-full h-full -rotate-90" viewBox="0 0 220 220" aria-hidden="true">
+                <defs>
+                  <linearGradient id="mindos-focus-ring" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor={phase === 'work' ? '#4F46E5' : '#059669'} />
+                    <stop offset="100%" stopColor={phase === 'work' ? '#6366F1' : '#10B981'} />
+                  </linearGradient>
+                </defs>
+                <circle
+                  cx="110"
+                  cy="110"
+                  r={RING_RADIUS}
+                  fill="none"
+                  stroke="var(--border-subtle)"
+                  strokeWidth="12"
+                />
+                <circle
+                  cx="110"
+                  cy="110"
+                  r={RING_RADIUS}
+                  fill="none"
+                  stroke="url(#mindos-focus-ring)"
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                  strokeDasharray={RING_CIRCUMFERENCE}
+                  strokeDashoffset={dashOffset}
+                  style={{ transition: running ? 'stroke-dashoffset 0.25s linear' : 'stroke-dashoffset 0.35s ease' }}
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                <span
+                  className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full mb-2 ${
+                    phase === 'work' ? 'bg-brand-soft text-brand' : 'bg-ok-soft text-ok'
+                  }`}
+                >
+                  {phase === 'work' ? 'Đang tập trung' : 'Giờ nghỉ hồi phục'}
+                </span>
+                <div className="text-5xl font-bold tabular-nums tracking-tight text-heading" aria-live="off">
+                  {mm}:{ss}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Single-Task Input */}
+          <div className="space-y-1.5">
+            <label htmlFor="focus-task" className="label text-xs">
+              Đầu việc siêu cụ thể cho phiên này
+            </label>
             <input
               id="focus-task"
               value={taskInput}
               onChange={(e) => setTaskInput(e.target.value)}
               placeholder="VD: Giải trọn vẹn 3 câu tìm lỗi sai Chương Hàm số"
-              className="input text-sm"
+              className="input"
             />
+            {timerErr && <p className="text-xs font-semibold text-bad">{timerErr}</p>}
           </div>
 
-          {timerErr && <p className="text-xs font-semibold text-bad">{timerErr}</p>}
+          {/* Primary Controls */}
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {!running ? (
+              <button type="button" onClick={startTimer} className="btn-hero px-7 min-h-[44px]">
+                <IconPlay className="w-4 h-4" />
+                Bắt đầu
+              </button>
+            ) : (
+              <button type="button" onClick={() => setRunning(false)} className="btn-secondary px-7 min-h-[44px]">
+                <IconPause className="w-4 h-4" />
+                Tạm dừng
+              </button>
+            )}
+            <button type="button" onClick={completeNow} className="btn-secondary text-xs min-h-[44px]">
+              <IconCheck className="w-4 h-4 text-ok" />
+              Ghi nhận xong
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRunning(false);
+                setSecondsLeft(TIMER_CONFIG[mode].workMin * 60);
+              }}
+              className="btn-ghost text-xs min-h-[44px]"
+            >
+              <IconReset className="w-4 h-4" />
+              Đặt lại
+            </button>
+          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 py-2">
-            <div>
-              <div className="text-xs font-semibold text-coal">{phase === 'work' ? 'Đang tập trung' : 'Giờ nghỉ hồi phục'}</div>
-              <div className="text-5xl font-bold tabular-nums tracking-tight" aria-live="off">{mm}:{ss}</div>
-            </div>
-            <div className="flex flex-col gap-2">
-              {!running ? (
-                <button type="button" onClick={startTimer} className="btn-primary">Bắt đầu</button>
-              ) : (
-                <button type="button" onClick={() => setRunning(false)} className="btn-secondary">Tạm dừng</button>
-              )}
-              <div className="flex gap-2">
-                <button type="button" onClick={completeNow} className="btn-ghost text-xs min-h-[36px] px-2.5 py-1">Ghi nhận xong</button>
-                <button type="button" onClick={() => { setRunning(false); setSecondsLeft(TIMER_CONFIG[mode].workMin * 60); }} className="btn-ghost text-xs min-h-[36px] px-2.5 py-1">Đặt lại</button>
+          {/* Zanshin Ritual Inline Toggle */}
+          <div className="rounded-xl border border-rule bg-subtle overflow-hidden">
+            <button
+              type="button"
+              aria-expanded={zanshinOpen}
+              onClick={() => setZanshinOpen((v) => !v)}
+              className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-semibold text-heading hover:bg-card transition-colors cursor-pointer"
+            >
+              <span>Nghi thức Zanshin trước khi bấm chạy</span>
+              <span className="inline-flex items-center gap-2">
+                <span className={`px-2 py-0.5 rounded-full ${zanshinDoneCount === state.active_playbook.zanshin_ritual.length && zanshinDoneCount > 0 ? 'bg-ok-soft text-ok' : 'bg-card text-muted border border-rule'}`}>
+                  {zanshinDoneCount}/{state.active_playbook.zanshin_ritual.length}
+                </span>
+                <IconChevronDown className={`w-4 h-4 text-muted transition-transform ${zanshinOpen ? 'rotate-180 text-brand' : ''}`} />
+              </span>
+            </button>
+            {zanshinOpen && (
+              <div className="px-4 pb-4 pt-3 border-t border-rule bg-card space-y-2.5">
+                <ul className="space-y-2 text-xs">
+                  {state.active_playbook.zanshin_ritual.map((step, i) => (
+                    <li key={i} className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 cursor-pointer text-heading">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(zanshinChecked[i])}
+                          onChange={() => setZanshinChecked((p) => ({ ...p, [i]: !p[i] }))}
+                          className="accent-indigo-600"
+                        />
+                        <span className={zanshinChecked[i] ? 'line-through text-muted' : ''}>{step}</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateState((st) => ({
+                            ...st,
+                            active_playbook: { ...st.active_playbook, zanshin_ritual: st.active_playbook.zanshin_ritual.filter((_, idx) => idx !== i) },
+                          }))
+                        }
+                        className="text-muted hover:text-bad cursor-pointer"
+                        aria-label="Xóa bước"
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex gap-2">
+                  <input
+                    value={newRitual}
+                    onChange={(e) => setNewRitual(e.target.value)}
+                    placeholder="Thêm bước nghi thức riêng..."
+                    className="input text-xs min-h-[36px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!newRitual.trim()) return;
+                      onUpdateState((st) => ({
+                        ...st,
+                        active_playbook: { ...st.active_playbook, zanshin_ritual: [...st.active_playbook.zanshin_ritual, newRitual.trim()] },
+                      }));
+                      setNewRitual('');
+                    }}
+                    className="btn-secondary text-xs min-h-[36px] px-3"
+                  >
+                    Thêm
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
-          {/* Galpin Hydration Cue inside Focus Timer */}
-          {hydrationCue.ok && (
-            <div className="text-xs bg-cobalt-soft border-l-4 border-cobalt px-3 py-1.5 text-ink">
-              Nhắc nước Galpin ({hydrationCue.weightKg} kg): uống khoảng <strong>{hydrationCue.mlPer20Min} ml</strong> mỗi 20 phút học sâu.
-            </div>
-          )}
+          {/* Galpin Hydration Cue + Persisted Water-Filter Cognitive Load */}
+          <div className="pt-3 border-t border-rule space-y-3">
+            {hydrationCue.ok && (
+              <div className="flex items-center gap-2 text-xs rounded-xl bg-brand-soft px-3 py-2 text-heading">
+                <IconDroplet className="w-4 h-4 text-brand shrink-0" />
+                <span>
+                  Nhắc nước Galpin ({hydrationCue.weightKg} kg): uống khoảng{' '}
+                  <strong>{hydrationCue.mlPer20Min} ml</strong> mỗi 20 phút học sâu.
+                </span>
+              </div>
+            )}
 
-          {/* Water-Filter Cognitive Load (persisted across tab switches) */}
-          <div className="border-t border-rule pt-3 space-y-1.5">
-            <div className="flex justify-between text-xs font-semibold">
-              <span>Hiệu ứng Máy lọc nước (tải nhận thức liên tục: {continuousMin + activeElapsedMin}p)</span>
-              <span>{load.pct}%</span>
-            </div>
-            <div className="h-2.5 bg-mist border border-rule">
-              <div
-                className={`h-full ${load.state === 'overflow' ? 'bg-bad' : load.state === 'filling' ? 'bg-warn' : 'bg-ok'}`}
-                style={{ width: `${load.pct}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className={load.state === 'overflow' ? 'text-bad font-bold' : 'text-coal'}>{load.message}</span>
-              {continuousMin > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateState((st) => ({
-                      ...st,
-                      environment_and_bio: {
-                        ...st.environment_and_bio,
-                        continuous_study_min: 0,
-                        last_break_at: new Date().toISOString(),
-                      },
-                    }))
-                  }
-                  className="underline text-cobalt shrink-0 cursor-pointer"
-                >
-                  Đã đi bộ 10p (xả lọc)
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Zanshin + Interoception + Sticky Monkey */}
-        <div className="space-y-4">
-          {/* Zanshin Ritual */}
-          <div className="border border-rule p-4 space-y-2.5">
-            <h2 className="text-base font-bold">Nghi thức Zanshin (3 bước vào bàn học)</h2>
-            <ul className="space-y-1.5 text-sm">
-              {state.active_playbook.zanshin_ritual.map((step, i) => (
-                <li key={i} className="flex items-center justify-between gap-2">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(zanshinChecked[i])}
-                      onChange={() => setZanshinChecked((p) => ({ ...p, [i]: !p[i] }))}
-                    />
-                    <span className={zanshinChecked[i] ? 'line-through text-coal' : ''}>{step}</span>
-                  </label>
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-xs font-semibold text-heading">
+                <span>Hiệu ứng Máy lọc nước (liên tục: {continuousMin + activeElapsedMin}p)</span>
+                <span className="tabular-nums">{load.pct}%</span>
+              </div>
+              <div className="h-2.5 rounded-full bg-subtle overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    load.state === 'overflow' ? 'bg-bad' : load.state === 'filling' ? 'bg-warn' : 'bg-ok'
+                  }`}
+                  style={{ width: `${load.pct}%` }}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className={load.state === 'overflow' ? 'text-bad font-bold' : 'text-muted'}>{load.message}</span>
+                {continuousMin > 0 && (
                   <button
                     type="button"
                     onClick={() =>
                       onUpdateState((st) => ({
                         ...st,
-                        active_playbook: { ...st.active_playbook, zanshin_ritual: st.active_playbook.zanshin_ritual.filter((_, idx) => idx !== i) },
+                        environment_and_bio: {
+                          ...st.environment_and_bio,
+                          continuous_study_min: 0,
+                          last_break_at: new Date().toISOString(),
+                        },
                       }))
                     }
-                    className="text-xs text-coal hover:text-bad"
-                    aria-label="Xóa bước"
+                    className="font-semibold text-brand hover:underline shrink-0 cursor-pointer"
                   >
-                    ×
+                    Đã đi bộ 10p (xả lọc)
                   </button>
-                </li>
-              ))}
-            </ul>
-            <div className="flex gap-2">
-              <input
-                value={newRitual}
-                onChange={(e) => setNewRitual(e.target.value)}
-                placeholder="Thêm bước nghi thức riêng..."
-                className="input text-xs min-h-[36px]"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!newRitual.trim()) return;
-                  onUpdateState((st) => ({
-                    ...st,
-                    active_playbook: { ...st.active_playbook, zanshin_ritual: [...st.active_playbook.zanshin_ritual, newRitual.trim()] },
-                  }));
-                  setNewRitual('');
-                }}
-                className="btn-ghost text-xs min-h-[36px] px-3"
-              >
-                Thêm
-              </button>
+                )}
+              </div>
             </div>
+          </div>
+        </div>
+
+        {/* RIGHT COMPANION PANEL: Hidden cleanly in distraction-free mode behind toggle */}
+        {distractionFree ? (
+          <div className="text-center pt-1">
+            <button
+              type="button"
+              onClick={() => setDistractionFree(false)}
+              className="btn-ghost text-xs min-h-[38px]"
+            >
+              Hiện công cụ phụ trợ (Hộp xả Con Khỉ, Interoception, Lịch...)
+            </button>
+          </div>
+        ) : (
+        <div className="lg:col-span-5 space-y-4">
+          {/* Quick Sticky Monkey Inbox */}
+          <div className="card p-5 space-y-3">
+            <div>
+              <h2 className="text-sm font-bold text-heading">Hộp "Xả Con Khỉ" (Sticky Note Inbox)</h2>
+              <p className="text-xs text-muted mt-0.5">Việc vặt nảy ra? Ném vào đây rồi quay lại ngay.</p>
+            </div>
+            <form onSubmit={addMonkey} className="flex gap-2">
+              <input
+                value={monkeyText}
+                onChange={(e) => setMonkeyText(e.target.value)}
+                placeholder="Ghi nhanh ý nghĩ vặt..."
+                className="input text-xs min-h-[38px]"
+              />
+              <button type="submit" className="btn-secondary text-xs min-h-[38px] px-3.5 shrink-0">
+                Xả
+              </button>
+            </form>
+            {state.data_collections.sticky_monkey_inbox.length > 0 && (
+              <ul className="space-y-1.5 max-h-36 overflow-y-auto text-xs">
+                {state.data_collections.sticky_monkey_inbox.map((m) => (
+                  <li key={m.id} className="flex items-center justify-between gap-2 rounded-lg bg-subtle px-3 py-1.5">
+                    <label className="flex items-center gap-2 cursor-pointer text-heading min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={m.done}
+                        onChange={() =>
+                          onUpdateState((st) => ({
+                            ...st,
+                            data_collections: {
+                              ...st.data_collections,
+                              sticky_monkey_inbox: st.data_collections.sticky_monkey_inbox.map((x) =>
+                                x.id === m.id ? { ...x, done: !x.done } : x,
+                              ),
+                            },
+                          }))
+                        }
+                      />
+                      <span className={`truncate ${m.done ? 'line-through text-muted' : ''}`}>{m.text}</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateState((st) => ({
+                          ...st,
+                          data_collections: {
+                            ...st.data_collections,
+                            sticky_monkey_inbox: st.data_collections.sticky_monkey_inbox.filter((x) => x.id !== m.id),
+                          },
+                        }))
+                      }
+                      className="text-muted hover:text-bad cursor-pointer"
+                      aria-label={`Xóa ${m.text}`}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           {/* Interoception Quick Tool */}
-          <div className="border border-rule p-4 space-y-2">
-            <h2 className="text-base font-bold">Công cụ Interoception nhanh</h2>
-            <div className="flex flex-wrap gap-2">
+          <div className="card p-5 space-y-3">
+            <h2 className="text-sm font-bold text-heading">Công cụ Interoception nhanh</h2>
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => setInteroMode(interoMode === 'calm' ? null : 'calm')}
-                className={`btn-secondary text-xs min-h-[36px] px-3 ${interoMode === 'calm' ? 'bg-cobalt-soft border-cobalt' : ''}`}
+                className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                  interoMode === 'calm'
+                    ? 'border-ok bg-ok-soft text-ok'
+                    : 'border-rule bg-subtle text-body hover:text-heading'
+                }`}
               >
                 Giảm stress / Bình tĩnh
               </button>
               <button
                 type="button"
                 onClick={() => setInteroMode(interoMode === 'alert' ? null : 'alert')}
-                className={`btn-secondary text-xs min-h-[36px] px-3 ${interoMode === 'alert' ? 'bg-warn-soft border-warn' : ''}`}
+                className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                  interoMode === 'alert'
+                    ? 'border-warn bg-warn-soft text-warn'
+                    : 'border-rule bg-subtle text-body hover:text-heading'
+                }`}
               >
                 Kích hoạt tỉnh táo trước giờ thi
               </button>
@@ -582,172 +708,248 @@ export function Tab2Focus({
                     <span aria-live="polite">{cur.label}</span>
                     <span className="tabular-nums text-sm">{interoSecLeft}s</span>
                   </div>
-                  <div className="h-2 bg-paper border border-rule">
+                  <div className="h-2 rounded-full bg-card overflow-hidden">
                     <div
-                      className={`h-full ${interoMode === 'calm' ? 'bg-ok' : 'bg-warn'}`}
+                      className={`h-full rounded-full transition-all duration-300 ${interoMode === 'calm' ? 'bg-ok' : 'bg-warn'}`}
                       style={{ width: `${pct}%` }}
                     />
                   </div>
-                  <p>
+                  <p className="text-body">
                     {interoMode === 'calm'
-                      ? 'Thở ra dài hơn hít vào (4s–7s) kích hoạt phó giao cảm; mở rộng tầm nhìn ngoại vi giúp thư giãn mắt.'
-                      : 'Hít sâu mạnh hơn thở ra + vận động 1 phút giúp tỉnh táo nhanh trước giờ thi/học.'}
+                      ? 'Thở ra dài hơn hít vào (4s–7s) kích hoạt phó giao cảm; nhìn xa giúp thư giãn mắt.'
+                      : 'Hít sâu mạnh hơn thở ra + vận động 1 phút giúp tỉnh táo nhanh trước giờ thi.'}
                   </p>
                 </div>
               );
             })()}
           </div>
 
-          {/* Sticky Monkey Inbox */}
-          <div className="border border-rule p-4 space-y-2.5">
-            <h2 className="text-base font-bold">Hộp "Xả Con Khỉ" (Sticky Note Inbox)</h2>
-            <p className="text-xs text-coal">Việc vặt nảy ra giữa giờ học? Ném vào đây rồi quay lại việc chính ngay, xử lý cuối ngày.</p>
-            <form onSubmit={addMonkey} className="flex gap-2">
-              <input value={monkeyText} onChange={(e) => setMonkeyText(e.target.value)} placeholder="Ghi nhanh ý nghĩ vặt..." className="input text-xs min-h-[36px]" />
-              <button type="submit" className="btn-secondary text-xs min-h-[36px] px-3">Xả</button>
-            </form>
-            <ul className="space-y-1 max-h-32 overflow-y-auto text-xs">
-              {state.data_collections.sticky_monkey_inbox.map((m) => (
-                <li key={m.id} className="flex items-center justify-between gap-2 bg-mist px-2 py-1">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={m.done}
-                      onChange={() =>
-                        onUpdateState((st) => ({
-                          ...st,
-                          data_collections: {
-                            ...st.data_collections,
-                            sticky_monkey_inbox: st.data_collections.sticky_monkey_inbox.map((x) => (x.id === m.id ? { ...x, done: !x.done } : x)),
-                          },
-                        }))
-                      }
-                    />
-                    <span className={m.done ? 'line-through text-coal' : ''}>{m.text}</span>
-                  </label>
+          {/* Collapsible Seinfeld 30-day & Loss Aversion */}
+          <Accordion
+            title="Chuỗi Seinfeld 30 ngày & Cam kết"
+            badge={missed2InARow ? 'Lỡ 2 ngày (×2)' : `${currentStreak} ngày`}
+            badgeTone={missed2InARow ? 'bad' : 'ok'}
+          >
+            <div className="space-y-4">
+              {missed2InARow && (
+                <div className="callout-bad text-xs font-semibold">
+                  Cảnh báo: Bạn đã lỡ 2 ngày liên tiếp — hình phạt Loss Aversion kích hoạt gấp đôi (×2). Dùng Kaizen 6 phút để nối lại chuỗi!
+                </div>
+              )}
+              <div className="grid grid-cols-6 gap-1.5">
+                {streakDays.map((iso) => {
+                  const done = streakSet.has(iso);
+                  return (
+                    <button
+                      key={iso}
+                      type="button"
+                      onClick={() => toggleStreakDate(iso)}
+                      title={iso}
+                      aria-label={`Ngày ${iso}${done ? ' (đã hoàn thành)' : ''}`}
+                      className={`min-h-[34px] text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                        done
+                          ? 'bg-ok text-white border-ok'
+                          : iso === today
+                          ? 'border-brand text-brand bg-brand-soft'
+                          : 'border-rule bg-subtle text-body hover:border-brand'
+                      }`}
+                    >
+                      {iso.slice(8)}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="pt-3 border-t border-rule space-y-2.5 text-xs">
+                <div className="font-bold text-heading">Hợp đồng cam kết Loss Aversion (Phạt ×2)</div>
+                <input
+                  value={pledgeText}
+                  onChange={(e) => setPledgeText(e.target.value)}
+                  placeholder="Cam kết Input KPI mỗi ngày..."
+                  className="input text-xs min-h-[36px]"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    value={pledgePartner}
+                    onChange={(e) => setPledgePartner(e.target.value)}
+                    placeholder="Bạn đồng hành giám sát"
+                    className="input text-xs min-h-[36px]"
+                  />
+                  <input
+                    value={pledgePenalty}
+                    onChange={(e) => setPledgePenalty(e.target.value)}
+                    placeholder="Hình phạt cụ thể"
+                    className="input text-xs min-h-[36px]"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
                       onUpdateState((st) => ({
                         ...st,
-                        data_collections: {
-                          ...st.data_collections,
-                          sticky_monkey_inbox: st.data_collections.sticky_monkey_inbox.filter((x) => x.id !== m.id),
+                        active_playbook: {
+                          ...st.active_playbook,
+                          loss_aversion_pledge: pledgeText.trim(),
+                          pledge_partner: pledgePartner.trim(),
+                          pledge_penalty: pledgePenalty.trim(),
                         },
-                      }))
-                    }
-                    className="text-coal hover:text-bad"
+                      }));
+                      setPledgeSavedMsg('Đã lưu hợp đồng cam kết.');
+                    }}
+                    className="btn-primary text-xs min-h-[36px] px-3"
                   >
-                    ×
+                    Lưu hợp đồng cam kết
                   </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      {/* Seinfeld 30-day Streak + Loss Aversion Pledge */}
-      <section className="grid lg:grid-cols-2 gap-6">
-        <div className="border border-rule p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold">Chuỗi Seinfeld 30 ngày</h2>
-            <span className="tag font-bold text-ink">Chuỗi hiện tại: {currentStreak} ngày</span>
-          </div>
-          <p className="text-xs text-coal">Chạm vào ngày để đánh dấu đã đạt Input KPI. Mốc quan trọng: vượt 5 ngày đầu và vượt vùng chững (Plateau).</p>
-          {missed2InARow && (
-            <div className="callout-bad text-xs font-semibold">
-              Cảnh báo: Bạn đã lỡ 2 ngày liên tiếp — theo Hợp đồng Loss Aversion, hình phạt được kích hoạt gấp đôi (x2). Hãy dùng ngay Kaizen 6 phút hôm nay để nối lại chuỗi!
-            </div>
-          )}
-          <div className="grid grid-cols-6 sm:grid-cols-10 gap-1.5">
-            {streakDays.map((iso) => {
-              const done = streakSet.has(iso);
-              return (
-                <button
-                  key={iso}
-                  type="button"
-                  onClick={() => toggleStreakDate(iso)}
-                  title={iso}
-                  aria-label={`Ngày ${iso}${done ? ' (đã hoàn thành)' : ''}`}
-                  className={`min-h-[40px] text-xs font-semibold border cursor-pointer ${
-                    done ? 'bg-ink text-paper border-ink' : iso === today ? 'border-cobalt text-cobalt bg-cobalt-soft' : 'border-rule text-coal hover:border-ink'
-                  }`}
-                >
-                  {iso.slice(8)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="border border-rule p-4 space-y-3">
-          <h2 className="text-base font-bold">Hợp đồng cam kết Loss Aversion (Phạt x2 nếu lỡ 2 ngày)</h2>
-          <div className="space-y-2 text-sm">
-            <div>
-              <label className="label text-xs">Cam kết Input KPI mỗi ngày</label>
-              <input value={pledgeText} onChange={(e) => setPledgeText(e.target.value)} placeholder="VD: Mỗi ngày ít nhất 2 phiên Parkinson 20p trước 22h" className="input text-xs" />
-            </div>
-            <div className="grid sm:grid-cols-2 gap-2">
-              <div>
-                <label className="label text-xs">Bạn đồng hành giám sát (Peer Pressure)</label>
-                <input value={pledgePartner} onChange={(e) => setPledgePartner(e.target.value)} placeholder="Tên bạn học / anh chị" className="input text-xs" />
-              </div>
-              <div>
-                <label className="label text-xs">Hình phạt cụ thể (lỡ 2 ngày liên tiếp → x2)</label>
-                <input value={pledgePenalty} onChange={(e) => setPledgePenalty(e.target.value)} placeholder="VD: Chuyển 50k vào quỹ chung / hít đất 50 cái" className="input text-xs" />
+                  {pledgeSavedMsg && <span className="text-ok font-semibold">{pledgeSavedMsg}</span>}
+                </div>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onUpdateState((st) => ({
-                    ...st,
-                    active_playbook: {
-                      ...st.active_playbook,
-                      loss_aversion_pledge: pledgeText.trim(),
-                      pledge_partner: pledgePartner.trim(),
-                      pledge_penalty: pledgePenalty.trim(),
-                    },
-                  }));
-                  setPledgeSavedMsg('Đã lưu hợp đồng cam kết Loss Aversion.');
-                }}
-                className="btn-primary text-xs min-h-[36px] px-3"
-              >
-                Lưu hợp đồng cam kết
-              </button>
-              {pledgeSavedMsg && <span className="text-xs font-semibold text-ok">{pledgeSavedMsg}</span>}
+          </Accordion>
+
+          {/* Collapsible Time Blocking & Sabbath */}
+          <Accordion
+            title="Lịch Time Blocking & Nhịp Sabbath"
+            badge={`${blocks.length} khung giờ`}
+            badgeTone="brand"
+          >
+            <div className="space-y-4">
+              {blocks.length === 0 ? (
+                <p className="text-xs text-muted">Chưa có khung giờ rảnh. Hãy bổ sung trong phần Khảo sát.</p>
+              ) : (
+                <div className="space-y-2">
+                  {blocks.map((b) => (
+                    <div key={b.id} className="rounded-xl bg-subtle border border-rule p-3 space-y-1 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold tabular-nums text-heading">{b.start}–{b.end}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-semibold ${
+                            b.kind === 'deep'
+                              ? 'bg-brand-soft text-brand'
+                              : b.kind === 'micro'
+                              ? 'bg-ok-soft text-ok'
+                              : 'bg-card text-body border border-rule'
+                          }`}
+                        >
+                          {b.goldenHour ? 'Giờ vàng' : b.modeHint}
+                        </span>
+                      </div>
+                      <div className="font-medium text-heading">{b.activity}</div>
+                      {b.overlapWarning && <div className="text-bad font-semibold">⚠ {b.overlapWarning}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-rule space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-heading">Nghỉ trước – Cày sau</span>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setWeekPickMode('sabbath')}
+                      className={`px-2 py-1 rounded-lg font-semibold cursor-pointer ${weekPickMode === 'sabbath' ? 'bg-ok text-white' : 'bg-subtle text-body'}`}
+                    >
+                      Sabbath
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWeekPickMode('sprint')}
+                      className={`px-2 py-1 rounded-lg font-semibold cursor-pointer ${weekPickMode === 'sprint' ? 'bg-brand text-white' : 'bg-subtle text-body'}`}
+                    >
+                      Sprint
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-7 gap-1 text-center text-xs">
+                  {WEEKDAYS.map((w, idx) => {
+                    const isSabbath = state.active_playbook.sabbath_day === idx;
+                    const isSprint = state.active_playbook.sprint_days.includes(idx);
+                    return (
+                      <button
+                        key={w}
+                        type="button"
+                        onClick={() =>
+                          onUpdateState((st) => {
+                            if (weekPickMode === 'sabbath') {
+                              return {
+                                ...st,
+                                active_playbook: {
+                                  ...st.active_playbook,
+                                  sabbath_day: isSabbath ? null : idx,
+                                  sprint_days: st.active_playbook.sprint_days.filter((d) => d !== idx),
+                                },
+                              };
+                            }
+                            if (isSabbath) return st;
+                            const nextSprint = isSprint
+                              ? st.active_playbook.sprint_days.filter((d) => d !== idx)
+                              : [...st.active_playbook.sprint_days, idx].sort();
+                            return { ...st, active_playbook: { ...st.active_playbook, sprint_days: nextSprint } };
+                          })
+                        }
+                        className={`py-1.5 rounded-lg border font-semibold cursor-pointer transition-colors ${
+                          isSabbath
+                            ? 'bg-ok text-white border-ok'
+                            : isSprint
+                            ? 'bg-brand text-white border-brand'
+                            : 'border-rule bg-subtle text-body hover:border-brand'
+                        }`}
+                      >
+                        {w}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      </section>
+          </Accordion>
 
-      {/* Digital Minimalism 4 Levels + 6-Level Focus Ladder */}
-      <section className="grid md:grid-cols-2 gap-6 no-print">
-        <div className="border border-rule p-4 space-y-2.5">
-          <h2 className="text-base font-bold">Digital Minimalism 4 cấp độ</h2>
-          {DIGITAL_MINIMALISM_4.map((d) => (
-            <label key={d.level} className="flex items-start gap-2.5 text-xs cursor-pointer">
-              <input type="checkbox" checked={Boolean(dmChecks[String(d.level)])} onChange={() => toggleChecklist('digital_minimalism', String(d.level))} className="mt-0.5" />
-              <span>
-                <strong className="text-ink">{d.title}:</strong> <span className="text-coal">{d.desc}</span>
-              </span>
-            </label>
-          ))}
+          {/* Collapsible Digital Minimalism & 6-Level Ladder */}
+          <Accordion
+            title="Digital Minimalism & Lộ trình 6 Level"
+            badge={`${dmDoneCount + ladderDoneCount}/${DIGITAL_MINIMALISM_4.length + FOCUS_LADDER_6.length}`}
+            className="no-print"
+          >
+            <div className="space-y-4 text-xs">
+              <div className="space-y-2">
+                <div className="font-bold text-heading">Digital Minimalism 4 cấp độ</div>
+                {DIGITAL_MINIMALISM_4.map((d) => (
+                  <label key={d.level} className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(dmChecks[String(d.level)])}
+                      onChange={() => toggleChecklist('digital_minimalism', String(d.level))}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <strong className="text-heading">{d.title}:</strong>{' '}
+                      <span className="text-body">{d.desc}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <div className="pt-3 border-t border-rule space-y-2">
+                <div className="font-bold text-heading">Lộ trình 6 Level luyện tập trung</div>
+                {FOCUS_LADDER_6.map((f) => (
+                  <label key={f.level} className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(ladderChecks[String(f.level)])}
+                      onChange={() => toggleChecklist('focus_ladder', String(f.level))}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <strong className="text-heading">{f.title}:</strong>{' '}
+                      <span className="text-body">{f.desc}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </Accordion>
         </div>
-
-        <div className="border border-rule p-4 space-y-2.5">
-          <h2 className="text-base font-bold">Lộ trình 6 Level luyện tập trung</h2>
-          {FOCUS_LADDER_6.map((f) => (
-            <label key={f.level} className="flex items-start gap-2.5 text-xs cursor-pointer">
-              <input type="checkbox" checked={Boolean(ladderChecks[String(f.level)])} onChange={() => toggleChecklist('focus_ladder', String(f.level))} className="mt-0.5" />
-              <span>
-                <strong className="text-ink">{f.title}:</strong> <span className="text-coal">{f.desc}</span>
-              </span>
-            </label>
-          ))}
-        </div>
+        )}
       </section>
     </div>
   );

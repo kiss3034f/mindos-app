@@ -6,6 +6,7 @@ import type { Slot } from '../engine/validate';
 export type TrapId = 'procrastination' | 'distraction' | 'cow' | 'fear_compare' | 'no_retention';
 export type ThinkingStyle = 'LOGIC' | 'VISUAL' | 'ROTE';
 export type RootCause = 'foundation' | 'misread' | 'reasoning' | 'bias' | 'unclassified';
+export type GroundingMode = 'strict_user_only' | 'combined' | 'open_verify';
 
 export const ROOT_CAUSE_LABEL: Record<RootCause, string> = {
   foundation: 'Hổng nền tảng',
@@ -41,6 +42,7 @@ export interface ErrorEntry {
   key: string;
   question_id?: string;
   text: string;
+  subject?: string;
   topic: string;
   track: Track | '';
   bloom_level?: BloomLevel;
@@ -142,6 +144,26 @@ export interface DetoxEntry {
   created_at: string;
 }
 
+export interface CustomSourceItem {
+  id: string;
+  title: string;
+  subject: string;
+  kind: 'note' | 'problem' | 'summary';
+  content: string;
+  created_at: string;
+}
+
+export interface CustomSourceMeta {
+  id: string;
+  title: string;
+  subjectTag: string;
+  kind: 'note' | 'problem' | 'summary' | 'file';
+  wordCount: number;
+  chunkCount: number;
+  enabled: boolean;
+  createdAt: string;
+}
+
 export interface MindState {
   meta: {
     version: '2.0';
@@ -158,12 +180,17 @@ export interface MindState {
     ai_enabled: boolean;
     ai_provider: 'gemini' | 'openai';
     ai_api_key: string;
+    preview_all_levels?: boolean;
+    quick_start_dismissed?: boolean;
+    grounding_mode?: GroundingMode;
+    include_mindos_kb?: boolean;
   };
   profile: {
     track: Track | '';
     grade_or_context: string;
     subject_combo: string;
     ielts_skill: string;
+    selected_subjects?: string[];
     self_score: number;
     target_score: number;
     prophetic_enabled: boolean;
@@ -252,6 +279,8 @@ export interface MindState {
     visualization_gain: string;
     visualization_loss: string;
     detox_journal: DetoxEntry[];
+    custom_sources?: CustomSourceItem[];
+    custom_source_meta?: CustomSourceMeta[];
   };
 }
 
@@ -259,9 +288,9 @@ export function defaultState(now: Date = new Date()): MindState {
   const iso = now.toISOString();
   return {
     meta: { version: '2.0', consent_accepted: false, age_confirmed_13plus: false, guardian_ack_under16: false, onboarding_done: false, created_at: iso, last_updated: iso },
-    settings: { font_scale: 1, reduce_motion: false, ai_enabled: false, ai_provider: 'gemini', ai_api_key: '' },
+    settings: { font_scale: 1, reduce_motion: false, ai_enabled: false, ai_provider: 'gemini', ai_api_key: '', preview_all_levels: false, quick_start_dismissed: false, grounding_mode: 'combined', include_mindos_kb: true },
     profile: {
-      track: '', grade_or_context: '', subject_combo: '', ielts_skill: '', self_score: 0, target_score: 0,
+      track: '', grade_or_context: '', subject_combo: '', ielts_skill: '', selected_subjects: [], self_score: 0, target_score: 0,
       prophetic_enabled: false, prophetic_goal: '', deadline: '', big_why: '', age_band: '',
     },
     calibration: { level1_pct: 0, level2_pct: 0, level3_pct: 0, actual_score10: 0, self_score10: 0, calibration_gap: 0, detected_biases: [], diagnostic_answers: [], taken_at: '' },
@@ -283,7 +312,7 @@ export function defaultState(now: Date = new Date()): MindState {
       seinfeld_streak_dates: [], holdout_test_history: [], content_reports: [], practice_history: [], focus_sessions: [],
       weekly_reviews: [], kumon_goals: [], checklists: {}, bias_scan: {}, screen_time_log: [], skill_debt: [],
       pareto_wizard: {}, jewish_lab: {}, visualization_log: [],
-      visualization_gain: '', visualization_loss: '', detox_journal: [],
+      visualization_gain: '', visualization_loss: '', detox_journal: [], custom_sources: [], custom_source_meta: [],
     },
   };
 }

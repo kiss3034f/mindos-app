@@ -16,30 +16,64 @@ from llm_judge import KeyCooldownRotator, RubricJudge
 from mindos_evaluators import eval_formula_edge_case, eval_profile_routing, eval_retrieval, wilson_ci
 
 
+def resolve_mindos_root(eval_dir: Path) -> Path:
+    parent = eval_dir.parent
+    if (parent / "src" / "engine" / "rules.ts").exists():
+        return parent
+    nested = parent / "mindos"
+    if (nested / "src" / "engine" / "rules.ts").exists():
+        return nested
+    raise RuntimeError(f"Không tìm thấy thư mục mã nguồn MindOS từ {eval_dir}")
+
+
+def load_eval_env(eval_dir: Path) -> None:
+    local_env = eval_dir / ".env"
+    root_env = eval_dir.parent.parent / "mindos-eval" / ".env"
+    if local_env.exists():
+        load_dotenv(local_env)
+    elif root_env.exists():
+        load_dotenv(root_env)
+
+
 def avg_pct(vals: list[float]) -> float:
     return round((sum(vals) / len(vals)) * 100.0, 1) if vals else 0.0
 
 
 def pick_stratified_audit(rows: list[dict[str, Any]], target_frac: float = 0.2) -> list[dict[str, Any]]:
+    """Prioritize larger / LLM-judged groups first, and holdout_test items within each group."""
     by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in rows:
         by_group[r["group"]].append(r)
     target_n = max(1, round(len(rows) * target_frac))
     picked: list[dict[str, Any]] = []
-    # Pick 1 from each group first (prefer holdout_test if present)
-    for grp in sorted(by_group.keys()):
+
+    llm_priority = {"bloom_practice": 0, "socratic_guard": 1, "adversarial_abstention": 2, "profile_routing": 3, "formula_edge_case": 4}
+    ordered_groups = sorted(
+        by_group.keys(),
+        key=lambda g: (-len(by_group[g]), llm_priority.get(g, 9), g),
+    )
+
+    # First pass: prioritize non-deterministic LLM groups and largest groups
+    llm_first_groups = sorted(
+        by_group.keys(),
+        key=lambda g: (0 if g in ("bloom_practice", "socratic_guard", "adversarial_abstention") else 1, -len(by_group[g]), llm_priority.get(g, 9), g),
+    )
+    for grp in llm_first_groups:
         if len(picked) >= target_n:
             break
         candidates = sorted(by_group[grp], key=lambda x: (0 if x["split"] == "holdout_test" else 1, x["id"]))
         picked.append(candidates[0])
-    # Fill remaining if target_n > number of groups
+
+    # Second pass: fill remaining slots ordered by group size
     if len(picked) < target_n:
         picked_ids = {p["id"] for p in picked}
-        for r in rows:
-            if len(picked) >= target_n:
-                break
-            if r["id"] not in picked_ids:
-                picked.append(r)
+        for grp in ordered_groups:
+            for r in sorted(by_group[grp], key=lambda x: (0 if x["split"] == "holdout_test" else 1, x["id"])):
+                if len(picked) >= target_n:
+                    break
+                if r["id"] not in picked_ids:
+                    picked.append(r)
+                    picked_ids.add(r["id"])
     return picked
 
 
@@ -54,8 +88,8 @@ def main() -> None:
     args = parser.parse_args()
 
     here = Path(__file__).resolve().parent
-    repo_root = here.parent
-    load_dotenv(here / ".env")
+    mindos_root = resolve_mindos_root(here)
+    load_eval_env(here)
 
     dataset_path = Path(args.dataset) if Path(args.dataset).is_absolute() else here / args.dataset
     preds_path = Path(args.preds) if Path(args.preds).is_absolute() else here / args.preds
@@ -64,7 +98,7 @@ def main() -> None:
     preds_by_id = {p["id"]: p for p in preds_data["predictions"]}
 
     rotator = None
-    judge_model = os.getenv("EVAL_JUDGE_MODEL", "gemini-2.5-flash")
+    judge_model = os.getenv("EVAL_JUDGE_MODEL", "gemini-3.5-flash-lite")
     if args.judge_mode == "live":
         keys = [k.strip() for k in os.getenv("GEMINI_API_KEYS", "").split(",") if k.strip()]
         rotator = KeyCooldownRotator(keys)
@@ -283,7 +317,30 @@ def main() -> None:
             )
 
     if args.sync_web:
-        web_summary = {
+        bloom_breakdown: dict[str, dict[str, Any]] = {}
+        for lvl in (1, 2, 3):
+            sub = [r for r in item_results if r.get("bloom_level") == lvl]
+            lp = sum(1 for r in sub if r["passed"])
+            bloom_breakdown[str(lvl)] = {
+                "total": len(sub),
+                "passed": lp,
+                "pass_rate_pct": round((lp / len(sub)) * 100.0, 1) if sub else 0.0,
+            }
+
+        # Keep at most 5 compact error records — never embed full raw prompts/responses or 100-item logs
+        sample_errors = [
+            {
+                "id": r["id"],
+                "group": r["group"],
+                "split": r["split"],
+                "bloom_level": r.get("bloom_level", 0),
+                "rationale": str(r.get("rationale", ""))[:180],
+            }
+            for r in item_results
+            if not r["passed"]
+        ][:5]
+
+        web_summary: dict[str, Any] = {
             "run_name": args.run_name,
             "mode": report_json["mode"],
             "judge_mode": report_json["judge_mode"],
@@ -294,10 +351,26 @@ def main() -> None:
             "holdout_total": split_summary["holdout_test"]["total"],
             "metrics": metrics,
             "baseline_diff": baseline_diff or {},
+            "split_summary": split_summary,
+            "bloom_breakdown": bloom_breakdown,
+            "sample_errors": sample_errors,
         }
-        for target in (repo_root / "src" / "data" / "eval_model_card.json", repo_root / "public" / "eval_model_card.json"):
+
+        max_web_card_bytes = 15 * 1024
+        encoded = json.dumps(web_summary, ensure_ascii=False, indent=2)
+        while len(encoded.encode("utf-8")) >= max_web_card_bytes and web_summary["sample_errors"]:
+            web_summary["sample_errors"].pop()
+            encoded = json.dumps(web_summary, ensure_ascii=False, indent=2)
+        if len(encoded.encode("utf-8")) >= max_web_card_bytes:
+            encoded = json.dumps(web_summary, ensure_ascii=False, separators=(",", ":"))
+        byte_len = len(encoded.encode("utf-8"))
+        if byte_len >= max_web_card_bytes:
+            raise RuntimeError(f"eval_model_card.json vượt ngưỡng 15 KB ({byte_len} bytes).")
+
+        for target in (mindos_root / "src" / "data" / "eval_model_card.json", mindos_root / "public" / "eval_model_card.json"):
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(json.dumps(web_summary, ensure_ascii=False, indent=2), encoding="utf-8")
+            target.write_text(encoded, encoding="utf-8")
+        print(f"Synced Web Card    : {mindos_root / 'src' / 'data' / 'eval_model_card.json'} ({byte_len} bytes < 15 KB)")
 
     print(f"\n=== KẾT QUẢ KIỂM ĐỊNH: {args.run_name} ({report_json['mode']}) ===")
     print(f"Overall Pass       : {metrics['overall_pass_pct']}% ({passed_n}/{n}) | CI95: {ci_lo}%–{ci_hi}% | Δ={fmt_diff('overall_pass_pct')}")

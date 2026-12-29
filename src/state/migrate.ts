@@ -1,5 +1,6 @@
 // Safe V1 -> V2 schema migration and sanitized deep validation.
 import { defaultState, type MindState } from './schema';
+import { defaultSubjectsForTrack } from '../engine/subjects';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -20,6 +21,8 @@ const DATA_COLLECTION_ARRAYS = [
   'skill_debt',
   'visualization_log',
   'detox_journal',
+  'custom_sources',
+  'custom_source_meta',
 ] as const;
 
 const ENV_ARRAYS = [
@@ -128,6 +131,17 @@ export function migrateV1ToV2(raw: unknown): MigrateResult {
   }
   if (typeof merged.environment_and_bio.continuous_study_min !== 'number' || !Number.isFinite(merged.environment_and_bio.continuous_study_min) || merged.environment_and_bio.continuous_study_min < 0) {
     merged.environment_and_bio.continuous_study_min = 0;
+  }
+
+  // Backward-compatible auto-population of selected_subjects from legacy track
+  if ((!Array.isArray(merged.profile.selected_subjects) || merged.profile.selected_subjects.length === 0) && merged.profile.track) {
+    merged.profile.selected_subjects = defaultSubjectsForTrack(merged.profile.track);
+  }
+  if (!merged.settings.grounding_mode) {
+    merged.settings.grounding_mode = 'combined';
+  }
+  if (typeof merged.settings.include_mindos_kb !== 'boolean') {
+    merged.settings.include_mindos_kb = true;
   }
 
   return { ok: true, state: merged, migratedFrom };

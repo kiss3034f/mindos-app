@@ -1,5 +1,4 @@
-// Tab 5 — Sổ Lỗi Sai 20/80 & Kiểm chứng Holdout 20%
-// Strictly separates Holdout 20% (dataset_split === 'holdout_test') for unbiased progress measurement.
+// Tab 5 — Sổ Lỗi Sai 20/80 & Kiểm chứng Holdout 20% (3-Pill KPI Strip + Prominent Holdout Card + Compact Table/Cards).
 import React, { useMemo, useState } from 'react';
 import { BLOOM_LABEL, type Question, type Track } from '../data/types';
 import { ROOT_CAUSE_LABEL, type ContentReport, type DiagAnswer, type MindState, type RootCause } from '../state/schema';
@@ -7,20 +6,30 @@ import { scoreDiagnostic } from '../engine/calibration';
 import { createCard } from '../engine/srs';
 import { normalizeKey, upsertByKey } from '../engine/validate';
 import { uid } from '../engine/time';
-import { ReportErrorButton, SourceBadge } from '../components/Common';
+import { Accordion, Pagination, ReportErrorButton, SourceBadge } from '../components/Common';
+import { IconErrors, IconShield, IconTarget } from '../components/Icons';
 
 export function Tab5Errors({
   state,
   holdoutPool,
   onUpdateState,
   onReportError,
+  section = 'all',
+  embedded = false,
 }: {
   state: MindState;
   holdoutPool: Question[];
-  onUpdateState: (updater: (prev: MindState) => MindState) => void;
+  onUpdateState: (updater: (prev: MindState) => MindState, immediate?: boolean) => void;
   onReportError: (r: ContentReport) => void;
+  section?: 'all' | 'errors' | 'holdout';
+  embedded?: boolean;
 }) {
+  const showErrors = section === 'all' || section === 'errors';
+  const showHoldout = section === 'all' || section === 'holdout';
   const [filterCause, setFilterCause] = useState<'all' | RootCause>('all');
+  const [filterTrack, setFilterTrack] = useState<'all' | 'current'>('all');
+  const [filterSubject, setFilterSubject] = useState<string>('all');
+  const [errPage, setErrPage] = useState(1);
   const [newErrText, setNewErrText] = useState('');
   const [newErrTopic, setNewErrTopic] = useState('');
   const [newErrCause, setNewErrCause] = useState<RootCause>('misread');
@@ -36,7 +45,6 @@ export function Tab5Errors({
   const errors = state.data_collections.error_log_20_80;
   const activeErrors = useMemo(() => errors.filter((e) => !e.resolved), [errors]);
 
-  // Pareto 20/80: top 20% recurring errors (at least top 3 if present)
   const topPareto = useMemo(() => {
     const sorted = [...activeErrors].sort((a, b) => b.occurrences - a.occurrences);
     const take = Math.max(3, Math.ceil(sorted.length * 0.2));
@@ -49,10 +57,55 @@ export function Tab5Errors({
     return c;
   }, [activeErrors]);
 
-  const visibleErrors = useMemo(
-    () => (filterCause === 'all' ? errors : errors.filter((e) => e.root_cause === filterCause)),
-    [errors, filterCause],
+  const totalOccurrences = useMemo(
+    () => Object.values(causeCounts).reduce((a, b) => a + b, 0),
+    [causeCounts],
   );
+
+  const topCauseEntry = useMemo(() => {
+    const entries = (Object.keys(causeCounts) as RootCause[]).map((rc) => ({ rc, count: causeCounts[rc] }));
+    entries.sort((a, b) => b.count - a.count);
+    return entries[0];
+  }, [causeCounts]);
+
+  const latestHoldout = state.data_collections.holdout_test_history[0];
+
+  const errorSubjectPills = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const add = (s?: string) => {
+      if (!s) return;
+      const k = s.trim().toLowerCase();
+      if (!k || seen.has(k)) return;
+      seen.add(k);
+      out.push(s.trim());
+    };
+    for (const s of state.profile.selected_subjects ?? []) add(s);
+    for (const e of errors) add(e.subject);
+    return out;
+  }, [state.profile.selected_subjects, errors]);
+
+  const visibleErrors = useMemo(() => {
+    const byTrack =
+      filterTrack === 'all' || !state.profile.track
+        ? errors
+        : errors.filter((e) => !e.track || e.track === state.profile.track);
+    const bySubject =
+      filterSubject === 'all'
+        ? byTrack
+        : byTrack.filter((e) => {
+            const fs = filterSubject.toLowerCase();
+            if (e.subject) return e.subject.toLowerCase() === fs || fs.includes(e.subject.toLowerCase());
+            return e.topic.toLowerCase().includes(fs) || e.text.toLowerCase().includes(fs);
+          });
+    return filterCause === 'all' ? bySubject : bySubject.filter((e) => e.root_cause === filterCause);
+  }, [errors, filterCause, filterTrack, filterSubject, state.profile.track]);
+
+  const errorSlice = useMemo(() => {
+    const maxPage = Math.max(1, Math.ceil(visibleErrors.length / 10));
+    const safePage = Math.min(errPage, maxPage);
+    return { safePage, items: visibleErrors.slice((safePage - 1) * 10, safePage * 10) };
+  }, [visibleErrors, errPage]);
 
   const addManualError = (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,6 +195,7 @@ export function Tab5Errors({
               id: uid('err'),
               key,
               question_id: q.id,
+              subject: q.subject,
               text: `[Holdout] ${q.topic}: ${q.stem.slice(0, 100)}`,
               topic: q.topic,
               track: (st.profile.track as Track) || '',
@@ -169,19 +223,106 @@ export function Tab5Errors({
           spaced_repetition_queue: nextSrs,
         },
       };
-    });
+    }, true);
 
     setLastResult({ score10: scored.actual10, l1: scored.level1_pct, l2: scored.level2_pct, l3: scored.level3_pct, answers });
     setTesting(false);
   };
 
   return (
-    <div className="space-y-8">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Sổ Lỗi Sai 20/80 & Kiểm chứng Holdout 20%</h1>
-          <p className="text-sm text-coal mt-1">
-            Độ chính xác tạo giá trị: gom lỗi sai lặp lại, phân loại nguyên nhân gốc và đo năng lực thật trên tập <code>holdout_test</code> (20%) chưa từng luyện.
+    <div className="space-y-6">
+      {!embedded && (
+        <header>
+          <h1 className="text-2xl font-bold text-heading tracking-tight">Sổ Lỗi Sai 20/80 & Kiểm chứng Holdout 20%</h1>
+          <p className="text-sm text-muted mt-1">
+            Gom lỗi lặp lại, truy nguyên nhân gốc và đo năng lực thật trên tập <code>holdout_test</code> chưa từng luyện.
+          </p>
+        </header>
+      )}
+
+      {/* 3-Pill Summary KPI Strip */}
+      {section === 'all' && (
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="card p-4 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-medium text-muted">Lỗi đang mở</div>
+            <div className="text-2xl font-bold tabular-nums text-bad mt-0.5">{activeErrors.length}</div>
+            <div className="text-[11px] text-muted">{totalOccurrences} lượt lặp</div>
+          </div>
+          <span className="w-10 h-10 rounded-xl bg-bad-soft text-bad flex items-center justify-center shrink-0">
+            <IconErrors className="w-5 h-5" />
+          </span>
+        </div>
+
+        <div className="card p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-muted">Nguyên nhân gốc hàng đầu</div>
+            <div className="text-lg font-bold text-heading mt-0.5 truncate">
+              {topCauseEntry && topCauseEntry.count > 0 ? ROOT_CAUSE_LABEL[topCauseEntry.rc] : 'Chưa có lỗi'}
+            </div>
+            <div className="text-[11px] text-muted">
+              {topCauseEntry && topCauseEntry.count > 0 ? `${topCauseEntry.count} lượt` : 'Tiếp tục duy trì'}
+            </div>
+          </div>
+          <span className="w-10 h-10 rounded-xl bg-warn-soft text-warn flex items-center justify-center shrink-0">
+            <IconTarget className="w-5 h-5" />
+          </span>
+        </div>
+
+        <div className="card p-4 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-medium text-muted">Holdout 20% gần nhất</div>
+            <div className="text-2xl font-bold tabular-nums text-brand mt-0.5">
+              {latestHoldout ? `${latestHoldout.score10}/10` : '—'}
+            </div>
+            <div className="text-[11px] text-muted">
+              {latestHoldout ? `${state.data_collections.holdout_test_history.length} lần kiểm chứng` : 'Chưa kiểm chứng'}
+            </div>
+          </div>
+          <span className="w-10 h-10 rounded-xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
+            <IconShield className="w-5 h-5" />
+          </span>
+        </div>
+      </section>
+      )}
+
+      {showErrors && section === 'errors' && (
+        <section className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="card p-4 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-medium text-muted">Lỗi đang mở</div>
+              <div className="text-2xl font-bold tabular-nums text-bad mt-0.5">{activeErrors.length}</div>
+              <div className="text-[11px] text-muted">{totalOccurrences} lượt lặp</div>
+            </div>
+            <span className="w-10 h-10 rounded-xl bg-bad-soft text-bad flex items-center justify-center shrink-0">
+              <IconErrors className="w-5 h-5" />
+            </span>
+          </div>
+          <div className="card p-4 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-muted">Nguyên nhân gốc hàng đầu</div>
+              <div className="text-lg font-bold text-heading mt-0.5 truncate">
+                {topCauseEntry && topCauseEntry.count > 0 ? ROOT_CAUSE_LABEL[topCauseEntry.rc] : 'Chưa có lỗi'}
+              </div>
+              <div className="text-[11px] text-muted">
+                {topCauseEntry && topCauseEntry.count > 0 ? `${topCauseEntry.count} lượt` : 'Tiếp tục duy trì'}
+              </div>
+            </div>
+            <span className="w-10 h-10 rounded-xl bg-warn-soft text-warn flex items-center justify-center shrink-0">
+              <IconTarget className="w-5 h-5" />
+            </span>
+          </div>
+        </section>
+      )}
+
+      {showHoldout && (
+      <>
+      {/* Prominent Holdout 20% Action Card */}
+      <section className="card p-5 bg-brand-soft border-brand flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h2 className="text-base font-bold text-heading">Kiểm chứng độc lập Holdout 20%</h2>
+          <p className="text-xs text-body max-w-2xl">
+            {holdoutPool.length} câu tách riêng hoàn toàn khỏi tập luyện 80% (cân bằng 3 cấp Bloom) để đo năng lực thật, chống ảo giác học thuộc đề.
           </p>
         </div>
         <button
@@ -192,31 +333,33 @@ export function Tab5Errors({
             setHUnsure({});
             setLastResult(null);
           }}
-          className="btn-primary text-xs"
+          className="btn-primary text-xs shrink-0"
         >
           {testing ? 'Hủy bài Kiểm chứng Holdout' : `Làm bài Kiểm chứng độc lập Holdout (${holdoutPool.length} câu)`}
         </button>
-      </header>
+      </section>
 
       {/* HOLDOUT 20% TEST RUNNER */}
       {testing && (
-        <section className="border-2 border-cobalt p-5 space-y-4">
-          <div className="callout">
-            <strong>Tập Kiểm chứng độc lập (Holdout 20%):</strong> Toàn bộ {holdoutPool.length} câu dưới đây được tách riêng khỏi tập luyện 80% (cân bằng 2 câu Cấp 1 · 2 câu Cấp 2 · 2 câu Cấp 3) để đo năng lực thật, chống ảo giác học thuộc đề.
+        <section className="card border-2 border-brand p-6 space-y-5">
+          <div className="callout text-xs">
+            <strong>Tập Kiểm chứng độc lập (Holdout 20%):</strong> Toàn bộ {holdoutPool.length} câu dưới đây được tách riêng khỏi tập luyện 80% (cân bằng 2 câu Cấp 1 · 2 câu Cấp 2 · 2 câu Cấp 3).
           </div>
           {holdoutPool.map((q, idx) => (
-            <article key={q.id} className="border border-rule p-4 space-y-2.5">
+            <article key={q.id} className="paper-reading rounded-2xl p-5 space-y-3">
               <div className="flex flex-wrap justify-between gap-2 text-xs">
-                <span className="font-bold">Câu {idx + 1}/{holdoutPool.length} · {q.subject} — {q.topic}</span>
+                <span className="font-bold text-heading">Câu {idx + 1}/{holdoutPool.length} · {q.subject} — {q.topic}</span>
                 <span className="tag">{BLOOM_LABEL[q.bloom_level]} · holdout_test</span>
               </div>
-              <p className="text-sm whitespace-pre-line font-medium">{q.stem}</p>
-              <div className="space-y-1.5">
+              <p className="text-sm whitespace-pre-line font-medium text-heading leading-relaxed">{q.stem}</p>
+              <div className="space-y-2">
                 {q.options.map((opt, oi) => (
                   <label
                     key={oi}
-                    className={`flex items-start gap-2 p-2 border text-sm cursor-pointer ${
-                      hChoices[q.id] === oi ? 'border-cobalt bg-cobalt-soft font-semibold' : 'border-rule hover:border-ink'
+                    className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-sm cursor-pointer transition-colors ${
+                      hChoices[q.id] === oi
+                        ? 'border-brand bg-brand-soft font-semibold text-heading'
+                        : 'border-rule hover:border-brand text-heading'
                     }`}
                   >
                     <input type="radio" name={`ho_${q.id}`} checked={hChoices[q.id] === oi} onChange={() => setHChoices((p) => ({ ...p, [q.id]: oi }))} className="mt-1" />
@@ -224,12 +367,12 @@ export function Tab5Errors({
                   </label>
                 ))}
               </div>
-              <div className="flex flex-wrap justify-between gap-2 pt-1">
-                <label className="flex items-center gap-2 text-xs text-coal cursor-pointer">
+              <div className="flex flex-wrap justify-between gap-2 pt-2 border-t border-rule">
+                <label className="flex items-center gap-2 text-xs text-body cursor-pointer">
                   <input type="checkbox" checked={Boolean(hUnsure[q.id])} onChange={(e) => setHUnsure((p) => ({ ...p, [q.id]: e.target.checked }))} />
                   Chưa chắc chắn
                 </label>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <SourceBadge source={q.source_reference} />
                   <ReportErrorButton questionId={q.id} onReport={onReportError} />
                 </div>
@@ -249,7 +392,7 @@ export function Tab5Errors({
 
       {/* LATEST HOLDOUT RESULT */}
       {lastResult && (
-        <section className="callout-ok space-y-2">
+        <section className="callout-ok space-y-1.5">
           <div className="font-bold text-base">
             Kết quả Kiểm chứng Holdout 20%: {lastResult.score10}/10 (Cấp 1: {lastResult.l1}% · Cấp 2: {lastResult.l2}% · Cấp 3: {lastResult.l3}%)
           </div>
@@ -260,34 +403,87 @@ export function Tab5Errors({
                 ? `+${Math.round((lastResult.score10 - state.calibration.actual_score10) * 10) / 10} điểm`
                 : `${Math.round((lastResult.score10 - state.calibration.actual_score10) * 10) / 10} điểm`}
             </strong>
-            . Mọi câu sai/chưa chắc đã được gom vào Sổ Lỗi Sai bên dưới.
+            . Mọi câu sai/chưa chắc đã được gom vào Sổ Lỗi Sai và lên lịch ôn +24h.
           </p>
         </section>
       )}
+      </>
+      )}
 
-      {/* HOLDOUT HISTORY */}
-      {state.data_collections.holdout_test_history.length > 0 && (
-        <section className="border border-rule p-4 space-y-2">
-          <h2 className="text-base font-bold">Lịch sử Kiểm chứng Holdout 20% ({state.data_collections.holdout_test_history.length} lần)</h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse border border-rule">
+      {showErrors && (
+      <>
+      {/* 2-Column Bento: Pareto Top 20% & Root Cause Distribution */}
+      <section className="grid md:grid-cols-2 gap-6">
+        <div className="card p-5 space-y-3">
+          <div>
+            <h2 className="text-base font-bold text-heading">Top 20% Nút thắt cổ chai</h2>
+            <p className="text-xs text-muted mt-0.5">Lặp lại đúng dạng sai 3–5 lần cho đến khi hết sai.</p>
+          </div>
+          {topPareto.length === 0 ? (
+            <p className="text-xs text-muted">Chưa có lỗi đang mở. Các câu sai sẽ tự động hiển thị tại đây.</p>
+          ) : (
+            <ul className="space-y-2 text-xs">
+              {topPareto.map((e) => (
+                <li key={e.id} className="rounded-xl border-l-4 border-l-bad bg-bad-soft p-3">
+                  <div className="font-bold text-heading">[{e.occurrences}×] {e.topic} — {ROOT_CAUSE_LABEL[e.root_cause]}</div>
+                  <div className="text-body mt-0.5 line-clamp-2">{e.text}</div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="card p-5 space-y-3">
+          <h2 className="text-base font-bold text-heading">Phân bố nguyên nhân gốc</h2>
+          <div className="space-y-3">
+            {(Object.keys(ROOT_CAUSE_LABEL) as RootCause[]).map((rc) => {
+              const count = causeCounts[rc];
+              const pct = totalOccurrences > 0 ? Math.round((count / totalOccurrences) * 100) : 0;
+              return (
+                <div key={rc} className="space-y-1 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-heading">{ROOT_CAUSE_LABEL[rc]}</span>
+                    <span className="font-bold tabular-nums text-body">{count} lượt</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-subtle overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${rc === 'foundation' ? 'bg-bad' : rc === 'bias' ? 'bg-warn' : rc === 'reasoning' ? 'bg-brand' : 'bg-violet-ui'}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Holdout History Table */}
+      </>
+      )}
+
+      {showHoldout && state.data_collections.holdout_test_history.length > 0 && (
+        <section className="card p-5 space-y-3">
+          <h2 className="text-base font-bold text-heading">Lịch sử Kiểm chứng Holdout 20% ({state.data_collections.holdout_test_history.length} lần)</h2>
+          <div className="overflow-x-auto rounded-xl border border-rule">
+            <table className="w-full text-xs border-collapse">
               <thead>
-                <tr className="bg-mist text-left">
-                  <th className="border border-rule p-2">Ngày</th>
-                  <th className="border border-rule p-2">Điểm thực (thang 10)</th>
-                  <th className="border border-rule p-2">Cấp 1</th>
-                  <th className="border border-rule p-2">Cấp 2</th>
-                  <th className="border border-rule p-2">Cấp 3</th>
+                <tr className="bg-subtle text-left text-heading">
+                  <th className="p-2.5 border-b border-rule">Ngày</th>
+                  <th className="p-2.5 border-b border-rule">Điểm thực (thang 10)</th>
+                  <th className="p-2.5 border-b border-rule">Cấp 1</th>
+                  <th className="p-2.5 border-b border-rule">Cấp 2</th>
+                  <th className="p-2.5 border-b border-rule">Cấp 3</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-rule">
                 {state.data_collections.holdout_test_history.map((h) => (
-                  <tr key={h.id}>
-                    <td className="border border-rule p-2">{new Date(h.taken_at).toLocaleDateString('vi-VN')}</td>
-                    <td className="border border-rule p-2 font-bold">{h.score10}</td>
-                    <td className="border border-rule p-2">{h.level1_pct}%</td>
-                    <td className="border border-rule p-2">{h.level2_pct}%</td>
-                    <td className="border border-rule p-2">{h.level3_pct}%</td>
+                  <tr key={h.id} className="hover:bg-subtle">
+                    <td className="p-2.5">{new Date(h.taken_at).toLocaleDateString('vi-VN')}</td>
+                    <td className="p-2.5 font-bold text-brand tabular-nums">{h.score10}</td>
+                    <td className="p-2.5 tabular-nums">{h.level1_pct}%</td>
+                    <td className="p-2.5 tabular-nums">{h.level2_pct}%</td>
+                    <td className="p-2.5 tabular-nums">{h.level3_pct}%</td>
                   </tr>
                 ))}
               </tbody>
@@ -296,79 +492,116 @@ export function Tab5Errors({
         </section>
       )}
 
-      {/* TOP 20% PARETO RECURRING ERRORS + ROOT CAUSE SUMMARY */}
-      <section className="grid md:grid-cols-2 gap-6">
-        <div className="border border-rule p-4 space-y-2.5">
-          <h2 className="text-base font-bold">Top 20% Nút thắt cổ chai (lặp lại nhiều nhất)</h2>
-          <p className="text-xs text-coal">Nguyên tắc Pareto #5: Lặp lại đúng dạng sai 3–5 lần cho đến khi hết sai.</p>
-          {topPareto.length === 0 ? (
-            <p className="text-xs text-coal">Chưa có lỗi đang mở. Các câu sai từ Chẩn đoán, Phòng 4 bước và Holdout sẽ tự động hiện ở đây.</p>
-          ) : (
-            <ul className="space-y-2 text-xs">
-              {topPareto.map((e) => (
-                <li key={e.id} className="border-l-4 border-bad bg-bad-soft p-2.5">
-                  <div className="font-bold text-ink">[{e.occurrences}×] {e.topic} — {ROOT_CAUSE_LABEL[e.root_cause]}</div>
-                  <div className="text-coal mt-0.5">{e.text}</div>
-                </li>
-              ))}
-            </ul>
-          )}
+      {showHoldout && section === 'holdout' && state.data_collections.holdout_test_history.length === 0 && !testing && !lastResult && (
+        <div className="card p-6 text-center text-sm text-muted">
+          Bạn chưa thực hiện bài kiểm chứng Holdout 20% nào. Bấm nút màu chàm phía trên để đo năng lực thực chất trên tập đề mới hoàn toàn.
         </div>
+      )}
 
-        <div className="border border-rule p-4 space-y-2.5">
-          <h2 className="text-base font-bold">Phân bố nguyên nhân gốc</h2>
-          {(Object.keys(ROOT_CAUSE_LABEL) as RootCause[]).map((rc) => (
-            <div key={rc} className="flex items-center justify-between text-xs py-1 border-b border-rule last:border-0">
-              <span>{ROOT_CAUSE_LABEL[rc]}</span>
-              <span className="font-bold tabular-nums">{causeCounts[rc]} lượt</span>
+      {showErrors && (
+      <>
+      {/* Collapsible Manual Add Error Form */}
+      <Accordion title="Ghi thêm lỗi sai ngoài bài tập" subtitle="Tự động chống trùng lặp và thêm vào lịch ôn Ebbinghaus (+24h)">
+        <form onSubmit={addManualError} className="space-y-3">
+          <div className="grid sm:grid-cols-3 gap-3">
+            <div>
+              <label className="label text-xs">Chuyên đề / Dạng bài</label>
+              <input value={newErrTopic} onChange={(e) => setNewErrTopic(e.target.value)} placeholder="VD: Bất phương trình logarit" className="input" />
             </div>
-          ))}
-        </div>
-      </section>
+            <div>
+              <label className="label text-xs">Nguyên nhân gốc</label>
+              <select value={newErrCause} onChange={(e) => setNewErrCause(e.target.value as RootCause)} className="input">
+                {(Object.keys(ROOT_CAUSE_LABEL) as RootCause[]).map((rc) => (
+                  <option key={rc} value={rc}>{ROOT_CAUSE_LABEL[rc]}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label text-xs">Cách sửa / Checklist phòng tránh</label>
+              <input value={newErrNote} onChange={(e) => setNewErrNote(e.target.value)} placeholder="VD: Đặt điều kiện biểu thức > 0 trước" className="input" />
+            </div>
+          </div>
+          <div>
+            <label className="label text-xs">Mô tả lỗi sai</label>
+            <input value={newErrText} onChange={(e) => setNewErrText(e.target.value)} placeholder="Quên đổi chiều bất đẳng thức khi cơ số 0 < a < 1..." className="input" required />
+          </div>
+          <button type="submit" className="btn-primary text-xs">Lưu vào Sổ Lỗi Sai & Lịch Ebbinghaus</button>
+          {errMsg && <p className="text-xs font-semibold text-brand">{errMsg}</p>}
+        </form>
+      </Accordion>
 
-      {/* MANUAL ADD ERROR (with de-duplication) */}
-      <form onSubmit={addManualError} className="border border-rule p-4 space-y-3">
-        <h2 className="text-base font-bold">Ghi thêm lỗi sai ngoài bài tập (tự chống trùng lặp)</h2>
-        <div className="grid sm:grid-cols-3 gap-3">
-          <div>
-            <label className="label text-xs">Chuyên đề / Dạng bài</label>
-            <input value={newErrTopic} onChange={(e) => setNewErrTopic(e.target.value)} placeholder="VD: Bất phương trình logarit" className="input text-sm" />
-          </div>
-          <div>
-            <label className="label text-xs">Nguyên nhân gốc</label>
-            <select value={newErrCause} onChange={(e) => setNewErrCause(e.target.value as RootCause)} className="input text-sm">
-              {(Object.keys(ROOT_CAUSE_LABEL) as RootCause[]).map((rc) => (
-                <option key={rc} value={rc}>{ROOT_CAUSE_LABEL[rc]}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="label text-xs">Cách sửa / Checklist phòng tránh</label>
-            <input value={newErrNote} onChange={(e) => setNewErrNote(e.target.value)} placeholder="VD: Luôn đặt điều kiện biểu thức > 0 trước" className="input text-sm" />
-          </div>
-        </div>
-        <div>
-          <label className="label text-xs">Mô tả lỗi sai</label>
-          <input value={newErrText} onChange={(e) => setNewErrText(e.target.value)} placeholder="Quên đổi chiều bất đẳng thức khi cơ số 0 < a < 1..." className="input text-sm" required />
-        </div>
-        <button type="submit" className="btn-secondary text-xs">Lưu vào Sổ Lỗi Sai & Lịch Ebbinghaus</button>
-        {errMsg && <p className="text-xs font-semibold text-cobalt">{errMsg}</p>}
-      </form>
-
-      {/* FULL ERROR LOG LIST */}
+      {/* Filterable Compact Error List */}
       <section className="space-y-3">
+        {/* Horizontal Subject Filter Pill Bar */}
+        {errorSubjectPills.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs" role="group" aria-label="Lọc lỗi theo môn học">
+            <button
+              type="button"
+              aria-pressed={filterSubject === 'all'}
+              onClick={() => { setFilterSubject('all'); setErrPage(1); }}
+              className={`px-3 py-1 rounded-full border font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                filterSubject === 'all' ? 'border-brand bg-brand text-white' : 'border-rule bg-card text-body hover:text-heading'
+              }`}
+            >
+              Tất cả môn đã chọn
+            </button>
+            {errorSubjectPills.map((subj) => {
+              const active = filterSubject.toLowerCase() === subj.toLowerCase();
+              return (
+                <button
+                  key={subj}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => { setFilterSubject(subj); setErrPage(1); }}
+                  className={`px-3 py-1 rounded-full border font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                    active ? 'border-brand bg-brand-soft text-brand' : 'border-rule bg-card text-body hover:border-brand hover:text-heading'
+                  }`}
+                >
+                  {subj}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold">Danh sách Sổ Lỗi Sai ({visibleErrors.length})</h2>
-          <div className="flex flex-wrap gap-1.5 text-xs">
-            <button type="button" onClick={() => setFilterCause('all')} className={`px-2.5 py-1 border cursor-pointer ${filterCause === 'all' ? 'bg-ink text-paper border-ink' : 'border-rule'}`}>
+          <h2 className="text-base font-bold text-heading">Danh sách Sổ Lỗi Sai ({visibleErrors.length})</h2>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            {state.profile.track && (
+              <div className="inline-flex rounded-full border border-rule bg-subtle p-0.5 mr-1">
+                <button
+                  type="button"
+                  onClick={() => { setFilterTrack('all'); setErrPage(1); }}
+                  className={`px-2.5 py-0.5 rounded-full font-semibold cursor-pointer ${filterTrack === 'all' ? 'bg-card text-heading shadow-card' : 'text-muted'}`}
+                >
+                  Mọi nhánh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setFilterTrack('current'); setErrPage(1); }}
+                  className={`px-2.5 py-0.5 rounded-full font-semibold cursor-pointer ${filterTrack === 'current' ? 'bg-card text-brand shadow-card' : 'text-muted'}`}
+                >
+                  Nhánh hiện tại
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => { setFilterCause('all'); setErrPage(1); }}
+              className={`px-3 py-1 rounded-full border font-semibold cursor-pointer ${
+                filterCause === 'all' ? 'bg-brand text-white border-brand' : 'bg-card border-rule text-body hover:text-heading'
+              }`}
+            >
               Tất cả
             </button>
             {(Object.keys(ROOT_CAUSE_LABEL) as RootCause[]).map((rc) => (
               <button
                 key={rc}
                 type="button"
-                onClick={() => setFilterCause(rc)}
-                className={`px-2.5 py-1 border cursor-pointer ${filterCause === rc ? 'bg-ink text-paper border-ink' : 'border-rule'}`}
+                onClick={() => { setFilterCause(rc); setErrPage(1); }}
+                className={`px-3 py-1 rounded-full border font-semibold cursor-pointer ${
+                  filterCause === rc ? 'bg-brand text-white border-brand' : 'bg-card border-rule text-body hover:text-heading'
+                }`}
               >
                 {ROOT_CAUSE_LABEL[rc]}
               </button>
@@ -377,16 +610,16 @@ export function Tab5Errors({
         </div>
 
         {visibleErrors.length === 0 ? (
-          <p className="text-sm text-coal">Không có mục nào trong bộ lọc này.</p>
+          <div className="card p-6 text-center text-sm text-muted">Không có mục nào trong bộ lọc này.</div>
         ) : (
-          <div className="divide-y divide-rule border border-rule">
-            {visibleErrors.map((e) => (
-              <article key={e.id} className={`p-3.5 space-y-2 text-xs ${e.resolved ? 'bg-mist opacity-70' : ''}`}>
+          <div className="space-y-2.5">
+            {errorSlice.items.map((e) => (
+              <article key={e.id} className={`card p-4 space-y-2 text-xs ${e.resolved ? 'opacity-65 bg-subtle' : ''}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-sm text-ink">{e.topic}</span>
-                    <span className="tag font-semibold">Lặp {e.occurrences}×</span>
-                    {e.unsure && <span className="tag border-warn text-warn bg-warn-soft">Chưa chắc chắn</span>}
+                    <span className="font-bold text-sm text-heading">{e.topic}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-bad-soft text-bad font-semibold">Lặp {e.occurrences}×</span>
+                    {e.unsure && <span className="px-2 py-0.5 rounded-full bg-warn-soft text-warn font-semibold">Chưa chắc chắn</span>}
                   </div>
                   <div className="flex items-center gap-2">
                     <select
@@ -403,7 +636,7 @@ export function Tab5Errors({
                           },
                         }))
                       }
-                      className="input text-xs min-h-[32px] py-1 w-auto"
+                      className="input text-xs min-h-[34px] py-1 w-auto"
                     >
                       {(Object.keys(ROOT_CAUSE_LABEL) as RootCause[]).map((rc) => (
                         <option key={rc} value={rc}>{ROOT_CAUSE_LABEL[rc]}</option>
@@ -422,19 +655,22 @@ export function Tab5Errors({
                           },
                         }))
                       }
-                      className="btn-ghost text-xs min-h-[32px] px-2.5 py-1"
+                      className="btn-ghost text-xs min-h-[34px] px-3 py-1"
                     >
                       {e.resolved ? 'Mở lại' : 'Đã hết sai'}
                     </button>
                   </div>
                 </div>
-                <p className="text-ink">{e.text}</p>
-                {e.note && <p className="text-coal"><strong>Ghi chú:</strong> {e.note}</p>}
+                <p className="text-heading">{e.text}</p>
+                {e.note && <p className="text-muted"><strong>Ghi chú:</strong> {e.note}</p>}
               </article>
             ))}
+            <Pagination page={errorSlice.safePage} totalItems={visibleErrors.length} pageSize={10} onPageChange={setErrPage} />
           </div>
         )}
       </section>
+      </>
+      )}
     </div>
   );
 }

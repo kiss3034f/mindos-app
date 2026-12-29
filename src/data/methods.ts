@@ -199,3 +199,258 @@ export const METHODS: Record<string, Method> = {
 export function methodName(id: string): string {
   return METHODS[id]?.name ?? id;
 }
+
+// ── 3-Level Progression & 4-Space Navigation Contracts ──────────────────────
+export type SpaceId = 'today' | 'study' | 'progress' | 'vault';
+export type StudySubTab = 'focus' | 'practice' | 'memory' | 'sources';
+export type ProgressSubTab = 'overview' | 'errors' | 'holdout' | 'streak' | 'modelcard';
+export type VaultToolId = 'sleep' | 'nutrition' | 'exercise' | 'biases' | 'opportunity' | 'pareto';
+export type MethodPurpose = 'procrastination' | 'memory' | 'practice' | 'bio_mind';
+
+export const METHOD_PURPOSE_LABEL: Record<MethodPurpose, string> = {
+  procrastination: 'Trị trì hoãn',
+  memory: 'Ghi nhớ lâu',
+  practice: 'Luyện đề & Tư duy',
+  bio_mind: 'Tối ưu não bộ & Tâm lý',
+};
+
+export interface NavTarget {
+  space: SpaceId;
+  studySubTab?: StudySubTab;
+  focusPreset?: 'parkinson20' | 'kaizen6' | 'p30_5' | 'block50_10' | 'block90_20';
+  distractionFree?: boolean;
+  openZanshin?: boolean;
+  memoryTool?: 'srs' | 'recall' | 'notes' | 'mnemonic' | 'kaizen' | 'kumon';
+  practiceMode?: 'room4' | 'custom' | 'pretest';
+  progressSubTab?: ProgressSubTab;
+  vaultTool?: VaultToolId | null;
+  vaultRecovery?: boolean;
+  vaultFilterLevel?: 0 | 1 | 2 | 3;
+  vaultFilterPurpose?: MethodPurpose | 'all';
+}
+
+export function mapLegacyTabToNav(tab: TabId): NavTarget {
+  switch (tab) {
+    case 'profile':
+      return { space: 'today' };
+    case 'focus':
+      return { space: 'study', studySubTab: 'focus' };
+    case 'practice':
+      return { space: 'study', studySubTab: 'practice', practiceMode: 'room4' };
+    case 'memory':
+      return { space: 'study', studySubTab: 'memory', memoryTool: 'srs' };
+    case 'errors':
+      return { space: 'progress', progressSubTab: 'errors' };
+    case 'lab':
+      return { space: 'vault', vaultTool: 'sleep' };
+  }
+}
+
+export interface VaultMethodItem {
+  id: string;
+  name: string;
+  level: 1 | 2 | 3;
+  purpose: MethodPurpose;
+  whenToUse: string;
+  scienceNote: string;
+  ctaLabel: string;
+  target: NavTarget;
+}
+
+export const VAULT_CATALOG: VaultMethodItem[] = [
+  // ── CẤP 1: Vào guồng (Chống trì hoãn & Nền tảng sinh học) ─────────────────
+  {
+    id: 'vault_parkinson_kaizen',
+    name: 'Parkinson 20p & Kaizen 6p + Nghi thức Zanshin',
+    level: 1,
+    purpose: 'procrastination',
+    whenToUse: 'Khi bạn đang lười bắt đầu, ngại việc khó hoặc chỉ còn 10 phút rảnh.',
+    scienceNote: 'Định luật Parkinson (1955) · Robert Maurer (Kaizen) · BJ Fogg (Tiny Habits).',
+    ctaLabel: 'Mở Đồng hồ Tập trung',
+    target: { space: 'study', studySubTab: 'focus', focusPreset: 'parkinson20', distractionFree: true, openZanshin: true },
+  },
+  {
+    id: 'vault_seinfeld_pledge',
+    name: 'Chuỗi Seinfeld 30 ngày & Hợp đồng Loss Aversion (×2)',
+    level: 1,
+    purpose: 'procrastination',
+    whenToUse: 'Khi hay bỏ dở giữa chừng và cần cơ chế giữ kỷ luật bằng cam kết mất mát.',
+    scienceNote: 'Kahneman & Tversky (1979) — Prospect Theory · Present Bias.',
+    ctaLabel: 'Mở Chuỗi Seinfeld',
+    target: { space: 'progress', progressSubTab: 'streak' },
+  },
+  {
+    id: 'vault_ebbinghaus_srs',
+    name: 'Spaced Repetition (Ebbinghaus 24h → 3d → 7d → 30d)',
+    level: 1,
+    purpose: 'memory',
+    whenToUse: 'Khi học xong dễ quên sau vài ngày, cần lịch ôn nhắc đúng thời điểm vàng.',
+    scienceNote: 'Hermann Ebbinghaus (1885) — Đường cong quên.',
+    ctaLabel: 'Ôn thẻ Ebbinghaus',
+    target: { space: 'study', studySubTab: 'memory', memoryTool: 'srs' },
+  },
+  {
+    id: 'vault_active_recall',
+    name: 'Active Recall Khung Giấy Trắng',
+    level: 1,
+    purpose: 'memory',
+    whenToUse: 'Khi muốn kiểm tra xem mình nhớ thật hay chỉ đang "ảo giác quen mặt chữ".',
+    scienceNote: 'Roediger & Karpicke (2006) — Testing Effect.',
+    ctaLabel: 'Mở Giấy Trắng',
+    target: { space: 'study', studySubTab: 'memory', memoryTool: 'recall' },
+  },
+  {
+    id: 'vault_kumon_steps',
+    name: 'Kumon Micro-Step (Bước nhỏ + Ôn 2p bài cũ)',
+    level: 1,
+    purpose: 'procrastination',
+    whenToUse: 'Khi mục tiêu quá lớn gây ngợp, cần chia thành từng bước 10–15 phút dễ thắng.',
+    scienceNote: 'Phương pháp Kumon · Amabile & Kramer (2011) — Progress Principle.',
+    ctaLabel: 'Mở Kumon Micro-Step',
+    target: { space: 'study', studySubTab: 'memory', memoryTool: 'kumon' },
+  },
+  {
+    id: 'vault_sleep_90',
+    name: 'Máy tính Chu kỳ ngủ 90 phút & Siesta 26p',
+    level: 1,
+    purpose: 'bio_mind',
+    whenToUse: 'Khi hay mệt mỏi buổi sáng, thức dậy uể oải hoặc muốn điều chỉnh nhịp sinh học.',
+    scienceNote: 'Kleitman — Chu kỳ ngủ ~90 phút · Matthew Walker (Why We Sleep).',
+    ctaLabel: 'Mở Máy tính Giấc ngủ',
+    target: { space: 'vault', vaultTool: 'sleep' },
+  },
+  {
+    id: 'vault_water_glucose',
+    name: 'Máy tính Nước Galpin & 6 mẹo hạ đỉnh Glucose',
+    level: 1,
+    purpose: 'bio_mind',
+    whenToUse: 'Khi buồn ngủ sau bữa ăn hoặc ngồi học lâu bị đau đầu, khô mắt, mất tỉnh táo.',
+    scienceNote: 'Andy Galpin — Hydration (2 × W ml / 20p) · Jessie Inchauspé (Glucose Revolution).',
+    ctaLabel: 'Mở Nước & Glucose',
+    target: { space: 'vault', vaultTool: 'nutrition' },
+  },
+
+  // ── CẤP 2: Học sâu & Thực chiến (Time Blocking, Đọc đề 4 bước & Lỗi sai) ───
+  {
+    id: 'vault_time_blocking',
+    name: 'Time Blocking, Single-Task & Hộp xả Con Khỉ',
+    level: 2,
+    purpose: 'procrastination',
+    whenToUse: 'Khi hay nhảy tab, làm nhiều việc cùng lúc hoặc ý nghĩ vặt liên tục cắt ngang.',
+    scienceNote: 'Cal Newport (Deep Work) · Attention Residue (Leroy, 2009) · Switching Cost.',
+    ctaLabel: 'Mở Trạm Tập trung',
+    target: { space: 'study', studySubTab: 'focus', focusPreset: 'block50_10', distractionFree: false },
+  },
+  {
+    id: 'vault_4step_feynman',
+    name: 'Phòng Đọc đề 4 bước (Feynman + Chavruta)',
+    level: 2,
+    purpose: 'practice',
+    whenToUse: 'Khi đọc đề hay sót dữ kiện, hiểu mơ hồ hoặc phụ thuộc vào lời giải có sẵn.',
+    scienceNote: 'Kỹ thuật Feynman · Chavruta (Talmud) · Pretesting Effect.',
+    ctaLabel: 'Mở Phòng 4 bước',
+    target: { space: 'study', studySubTab: 'practice', practiceMode: 'room4' },
+  },
+  {
+    id: 'vault_pretest_8020',
+    name: 'Pre-Test 80/20 (Lọc lỗ hổng trước khi học)',
+    level: 2,
+    purpose: 'practice',
+    whenToUse: 'Khi bắt đầu chương mới và không muốn tốn thời gian đọc lại phần đã biết.',
+    scienceNote: 'Richland, Kornell & Kao (2009) — Pretesting Effect · Nguyên lý Pareto.',
+    ctaLabel: 'Làm Pre-Test 80/20',
+    target: { space: 'study', studySubTab: 'practice', practiceMode: 'pretest' },
+  },
+  {
+    id: 'vault_custom_sources',
+    name: 'Kho Nguồn cá nhân (Biến tài liệu riêng thành thẻ)',
+    level: 2,
+    purpose: 'memory',
+    whenToUse: 'Khi có đề cương lớp, ghi chú SGK hoặc file .txt/.md cần biến thành Active Recall.',
+    scienceNote: 'Encoding Specificity · Generation Effect.',
+    ctaLabel: 'Mở Kho Nguồn',
+    target: { space: 'study', studySubTab: 'sources' },
+  },
+  {
+    id: 'vault_error_log_pareto',
+    name: 'Sổ Lỗi Sai 20/80 & Phân loại nguyên nhân gốc',
+    level: 2,
+    purpose: 'practice',
+    whenToUse: 'Khi cứ mất điểm đi mất điểm lại ở đúng vài dạng bài hoặc lỗi đọc sót nhảm.',
+    scienceNote: 'Nguyên lý Pareto 20/80 · Error-driven Deliberate Practice.',
+    ctaLabel: 'Mở Sổ Lỗi Sai',
+    target: { space: 'progress', progressSubTab: 'errors' },
+  },
+  {
+    id: 'vault_exercise_mental',
+    name: '5 cấp độ Vận động & 7 Bài tập Tinh thần',
+    level: 2,
+    purpose: 'bio_mind',
+    whenToUse: 'Khi não bão hòa, căng thẳng kéo dài hoặc cần nạp lại năng lượng trước giờ học sâu.',
+    scienceNote: 'John Ratey (Spark) — BDNF & vận động hiếu khí.',
+    ctaLabel: 'Mở Vận động & Tinh thần',
+    target: { space: 'vault', vaultTool: 'exercise' },
+  },
+  {
+    id: 'vault_biases_scanner',
+    name: 'Bộ Quét 13 Bẫy Tâm Lý (Hệ thống 1 vs 2)',
+    level: 2,
+    purpose: 'bio_mind',
+    whenToUse: 'Khi tự tin quá mức, chạy theo đám đông, tiếc công cũ (Sunk Cost) hoặc sợ sai.',
+    scienceNote: 'Daniel Kahneman — Thinking, Fast and Slow · Tversky & Kahneman.',
+    ctaLabel: 'Mở Quét 13 Bẫy',
+    target: { space: 'vault', vaultTool: 'biases' },
+  },
+
+  // ── CẤP 3: Tối ưu Đột phá (Nén sâu, Kiểm chứng độc lập & Tư duy 20/80) ────
+  {
+    id: 'vault_two_col_notes',
+    name: 'Ghi chú 2 Cột Hẹp (Tương phản cao)',
+    level: 3,
+    purpose: 'memory',
+    whenToUse: 'Khi cần nén cả chương dài thành trang giấy quét nhanh 1 ánh nhìn trước kỳ thi.',
+    scienceNote: 'Dual Coding & Reduced Saccade Eye Strain.',
+    ctaLabel: 'Mở Ghi chú 2 Cột',
+    target: { space: 'study', studySubTab: 'memory', memoryTool: 'notes' },
+  },
+  {
+    id: 'vault_bizarre_mnemonics',
+    name: 'Liên kết Hình ảnh Kỳ dị (3 bước)',
+    level: 3,
+    purpose: 'memory',
+    whenToUse: 'Khi gặp công thức, khái niệm trừu tượng hoặc từ vựng khó thuộc bằng logic thuần.',
+    scienceNote: 'McDaniel & Einstein (1986) — Bizarreness Effect · Paivio (1971) Dual Coding.',
+    ctaLabel: 'Mở Liên kết Kỳ dị',
+    target: { space: 'study', studySubTab: 'memory', memoryTool: 'mnemonic' },
+  },
+  {
+    id: 'vault_holdout_20',
+    name: 'Kiểm chứng độc lập Holdout 20% & Bloom 3 cấp',
+    level: 3,
+    purpose: 'practice',
+    whenToUse: 'Mỗi 7 ngày để đo năng lực thật trên đề chưa từng gặp, chống học tủ/thuộc đáp án.',
+    scienceNote: 'Kruger & Dunning (1999) · Holdout Validation · Thang Bloom (2001).',
+    ctaLabel: 'Làm bài Holdout 20%',
+    target: { space: 'progress', progressSubTab: 'holdout' },
+  },
+  {
+    id: 'vault_opportunity_viz',
+    name: 'Chi phí Cơ hội, Screen Time & Hình dung 2 phút',
+    level: 3,
+    purpose: 'bio_mind',
+    whenToUse: 'Khi mất phương hướng, muốn nhìn rõ cái giá thực của 2 giờ lướt mạng mỗi ngày.',
+    scienceNote: 'Economic Opportunity Cost · Mental Contrasting (Oettingen).',
+    ctaLabel: 'Mở Chi phí cơ hội',
+    target: { space: 'vault', vaultTool: 'opportunity' },
+  },
+  {
+    id: 'vault_pareto_jewish',
+    name: 'Wizard 10 Nguyên tắc 20/80 & Mục tiêu Tiên tri Do Thái',
+    level: 3,
+    purpose: 'bio_mind',
+    whenToUse: 'Khi cần tái thiết kế toàn bộ Quân Domino 1–3 tháng để bứt phá gấp 3–10 lần.',
+    scienceNote: 'Pareto 80/20 · Keller & Papasan (The ONE Thing) · Tư duy phản biện Do Thái.',
+    ctaLabel: 'Mở Wizard 20/80',
+    target: { space: 'vault', vaultTool: 'pareto' },
+  },
+];

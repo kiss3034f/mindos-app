@@ -2,6 +2,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { MindState } from '../state/schema';
 import { exportStateJson, parseImportedState } from '../state/storage';
+import { inferTrackFromSubjects } from '../engine/subjects';
+import { SubjectPicker } from './SubjectPicker';
 import evalModelCard from '../data/eval_model_card.json';
 
 export interface BankStats {
@@ -14,6 +16,8 @@ export function DataSettingsModal({
   stats,
   onClose,
   onUpdateSettings,
+  onUpdateSubjects,
+  onExportSources,
   onImportState,
   onWipeAll,
 }: {
@@ -21,6 +25,8 @@ export function DataSettingsModal({
   stats: BankStats;
   onClose: () => void;
   onUpdateSettings: (patch: Partial<MindState['settings']>) => void;
+  onUpdateSubjects?: (nextSubjects: string[]) => void;
+  onExportSources?: () => void;
   onImportState: (next: MindState) => void;
   onWipeAll: () => void;
 }) {
@@ -93,19 +99,19 @@ export function DataSettingsModal({
       aria-modal="true"
       aria-label="Cài đặt, Dữ liệu và Kiểm thử"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      className="fixed inset-0 z-50 bg-ink/50 flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
     >
-      <div className="bg-paper border-2 border-ink w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-6">
-        <div className="flex items-center justify-between border-b border-rule pb-3">
-          <h2 className="text-xl font-bold">Cài đặt, Dữ liệu & Kiểm thử chất lượng</h2>
-          <button ref={closeBtnRef} type="button" onClick={onClose} className="btn-ghost min-h-[36px] px-3 py-1">Đóng</button>
+      <div className="card w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-rule pb-3.5">
+          <h2 className="text-xl font-bold text-heading">Cài đặt, Dữ liệu & Kiểm thử chất lượng</h2>
+          <button ref={closeBtnRef} type="button" onClick={onClose} className="btn-ghost min-h-[36px] px-3 py-1 text-xs">Đóng</button>
         </div>
 
         {/* Accessibility */}
         <section className="space-y-3">
-          <h3 className="text-base font-bold">1. Khả năng tiếp cận (Ngọn lửa đen trên ngọn lửa trắng)</h3>
-          <div className="flex flex-wrap items-center gap-4">
-            <label className="text-sm font-semibold">
+          <h3 className="text-sm font-bold text-heading">1. Khả năng tiếp cận</h3>
+          <div className="flex flex-wrap items-center gap-6 p-4 rounded-xl bg-subtle border border-rule">
+            <label className="text-sm font-semibold text-heading">
               Cỡ chữ: {Math.round(state.settings.font_scale * 100)}%
               <input
                 type="range"
@@ -114,10 +120,10 @@ export function DataSettingsModal({
                 step={0.05}
                 value={state.settings.font_scale}
                 onChange={(e) => onUpdateSettings({ font_scale: Number(e.target.value) })}
-                className="block w-48 mt-1"
+                className="block w-48 mt-1.5 accent-indigo-600"
               />
             </label>
-            <label className="flex items-center gap-2 text-sm cursor-pointer">
+            <label className="flex items-center gap-2 text-sm text-heading cursor-pointer">
               <input
                 type="checkbox"
                 checked={state.settings.reduce_motion}
@@ -128,27 +134,49 @@ export function DataSettingsModal({
           </div>
         </section>
 
+        {/* Multi-Subject Profile Selector */}
+        {onUpdateSubjects && (
+          <section className="border-t border-rule pt-4 space-y-3">
+            <h3 className="text-sm font-bold text-heading">1b. Môn học & Kỹ năng đang theo học</h3>
+            <div className="p-4 rounded-xl bg-subtle border border-rule">
+              <SubjectPicker
+                compact
+                inputId="settings-subject-input"
+                selected={state.profile.selected_subjects ?? []}
+                onChange={(next) => {
+                  onUpdateSubjects(next);
+                  const inferred = inferTrackFromSubjects(next, state.profile.track || 'THPT_TLH');
+                  setMsg(`Đã cập nhật ${next.length} môn/kỹ năng (nhánh chính: ${inferred}).`);
+                }}
+              />
+            </div>
+          </section>
+        )}
+
         {/* Privacy-first data controls */}
         <section className="border-t border-rule pt-4 space-y-3">
-          <h3 className="text-base font-bold">2. Quản trị dữ liệu cá nhân (Privacy-First)</h3>
-          <p className="text-xs text-coal">
-            Dữ liệu lưu cục bộ trên trình duyệt. MindOS không bán dữ liệu và không dùng bài làm học sinh để huấn luyện mô hình trái phép.
+          <h3 className="text-sm font-bold text-heading">2. Quản trị dữ liệu cá nhân (Privacy-First)</h3>
+          <p className="text-xs text-muted">
+            Dữ liệu lưu cục bộ trên trình duyệt. Nội dung thô của Kho Nguồn nằm riêng trong <strong>IndexedDB</strong> (không làm nặng tệp xuất hồ sơ JSON).
           </p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={handleExport} className="btn-secondary">Xuất hồ sơ (.json)</button>
-            <label className="btn-secondary cursor-pointer">
+            <button type="button" onClick={handleExport} className="btn-secondary text-xs">Xuất hồ sơ (.json)</button>
+            {onExportSources && (
+              <button type="button" onClick={onExportSources} className="btn-secondary text-xs">Xuất kho nguồn (.json)</button>
+            )}
+            <label className="btn-secondary cursor-pointer text-xs">
               Nhập hồ sơ (.json)
               <input type="file" accept="application/json,.json" onChange={handleImport} className="sr-only" />
             </label>
             {!confirmWipe ? (
-              <button type="button" onClick={() => setConfirmWipe(true)} className="btn-danger">
+              <button type="button" onClick={() => setConfirmWipe(true)} className="btn-danger text-xs">
                 Xóa vĩnh viễn toàn bộ dữ liệu
               </button>
             ) : (
-              <div className="flex items-center gap-2 border border-bad p-2 bg-bad-soft">
+              <div className="flex items-center gap-2 rounded-xl border border-bad p-2 bg-bad-soft">
                 <span className="text-xs font-semibold text-bad">Chắc chắn xóa sạch?</span>
-                <button type="button" onClick={onWipeAll} className="btn-danger min-h-[36px] px-3 py-1 text-xs">Xác nhận xóa</button>
-                <button type="button" onClick={() => setConfirmWipe(false)} className="btn-ghost min-h-[36px] px-3 py-1 text-xs">Hủy</button>
+                <button type="button" onClick={onWipeAll} className="btn-danger min-h-[34px] px-3 py-1 text-xs">Xác nhận xóa</button>
+                <button type="button" onClick={() => setConfirmWipe(false)} className="btn-ghost min-h-[34px] px-3 py-1 text-xs">Hủy</button>
               </div>
             )}
           </div>
@@ -158,11 +186,11 @@ export function DataSettingsModal({
 
         {/* Optional personal AI key */}
         <section className="border-t border-rule pt-4 space-y-3">
-          <h3 className="text-base font-bold">3. Tùy chọn kết nối API AI cá nhân (Chavruta nâng cao)</h3>
-          <p className="text-xs text-coal">
-            Mặc định MindOS chạy 100% offline bằng Rule Engine xác định. Nếu bạn bật mục này, hệ thống chỉ gửi <strong>nội dung đề bài và suy luận đã ẩn danh</strong> (không gửi hồ sơ cá nhân) tới API bằng khóa riêng của bạn.
+          <h3 className="text-sm font-bold text-heading">3. Tùy chọn kết nối API AI cá nhân (Chavruta nâng cao)</h3>
+          <p className="text-xs text-muted">
+            Mặc định chạy 100% offline. Khi bật, hệ thống chỉ gửi <strong>đề bài và suy luận đã ẩn danh</strong> tới API riêng của bạn.
           </p>
-          <label className="flex items-center gap-2 text-sm cursor-pointer">
+          <label className="flex items-center gap-2 text-sm text-heading cursor-pointer">
             <input
               type="checkbox"
               checked={state.settings.ai_enabled}
@@ -177,20 +205,20 @@ export function DataSettingsModal({
                 <select
                   value={state.settings.ai_provider}
                   onChange={(e) => onUpdateSettings({ ai_provider: e.target.value as 'gemini' | 'openai' })}
-                  className="input text-sm"
+                  className="input text-xs"
                 >
                   <option value="gemini">Google Gemini (gemini-2.5-flash)</option>
                   <option value="openai">OpenAI (gpt-4o-mini)</option>
                 </select>
               </div>
               <div className="sm:col-span-2">
-                <label className="label text-xs">API Key cá nhân (chỉ lưu cục bộ trên máy này)</label>
+                <label className="label text-xs">API Key cá nhân (chỉ lưu cục bộ)</label>
                 <input
                   type="password"
                   value={state.settings.ai_api_key}
                   onChange={(e) => onUpdateSettings({ ai_api_key: e.target.value })}
                   placeholder="Dán API Key..."
-                  className="input text-sm"
+                  className="input text-xs"
                 />
               </div>
             </div>
@@ -199,15 +227,15 @@ export function DataSettingsModal({
 
         {/* Benchmark Accuracy & Live Model Card */}
         <section className="border-t border-rule pt-4 space-y-3">
-          <h3 className="text-base font-bold">4. Minh bạch & Kiểm định (Benchmark Accuracy & Model Card)</h3>
-          <p className="text-xs text-coal">
-            Tỷ lệ câu hỏi chưa có báo lỗi sai số: <strong className="text-ink">{verifiedPct}%</strong> ({stats.total - reportedIds.size}/{stats.total} câu). Chia tập chuẩn 80% <code>practice</code> / 20% <code>holdout_test</code>, cân bằng 3 cấp độ Bloom.
+          <h3 className="text-sm font-bold text-heading">4. Minh bạch & Kiểm định (Benchmark Accuracy & Model Card)</h3>
+          <p className="text-xs text-muted">
+            Tỷ lệ câu hỏi chưa có báo lỗi sai số: <strong className="text-heading">{verifiedPct}%</strong> ({stats.total - reportedIds.size}/{stats.total} câu). Chia tập chuẩn 80% <code>practice</code> / 20% <code>holdout_test</code>. Các điểm số kiểm định áp dụng cho <strong>chế độ bám nguồn (Chế độ 1 &amp; 2)</strong>; <strong>Chế độ 3 (AI ngoài tự do)</strong> phụ thuộc mô hình ngoài và cần đối chiếu SGK.
           </p>
           {evalModelCard.generated_at && (
-            <div className="border border-cobalt bg-cobalt-soft/40 p-3 space-y-2 text-xs">
+            <div className="rounded-xl border border-brand bg-brand-soft p-4 space-y-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <strong className="text-ink">Báo cáo kiểm định tự động mới nhất ({evalModelCard.run_name})</strong>
-                <span className="tag border-cobalt text-cobalt bg-paper">
+                <strong className="text-heading">Báo cáo kiểm định tự động ({evalModelCard.run_name})</strong>
+                <span className="px-2.5 py-0.5 rounded-full bg-card border border-brand text-brand font-semibold">
                   {evalModelCard.mode === 'live' ? 'Chạy Live API' : 'Chạy thử offline (dryrun)'} · {evalModelCard.total} câu ({evalModelCard.dev_total}/{evalModelCard.holdout_total})
                 </span>
               </div>
@@ -220,9 +248,9 @@ export function DataSettingsModal({
                   ['Socratic Lock', `${evalModelCard.metrics.socratic_compliance_pct}%`, 'Khóa 4 bước', (evalModelCard.baseline_diff as Record<string, number>).socratic_compliance_pct],
                   ['Abstention', `${evalModelCard.metrics.abstention_accuracy_pct}%`, 'An toàn/Từ chối', (evalModelCard.baseline_diff as Record<string, number>).abstention_accuracy_pct],
                 ].map(([label, val, sub, diff]) => (
-                  <div key={label as string} className="bg-paper border border-rule p-2">
-                    <div className="text-coal">{label as string}</div>
-                    <div className="font-bold text-sm text-ink tabular-nums">
+                  <div key={label as string} className="bg-card rounded-xl border border-rule p-2.5">
+                    <div className="text-muted">{label as string}</div>
+                    <div className="font-bold text-sm text-heading tabular-nums">
                       {val as string}{' '}
                       {typeof diff === 'number' && (
                         <span className={`text-xs font-semibold ${diff >= 0 ? 'text-ok' : 'text-bad'}`}>
@@ -230,34 +258,87 @@ export function DataSettingsModal({
                         </span>
                       )}
                     </div>
-                    {sub && <div className="text-[11px] text-coal">{sub as string}</div>}
+                    {sub && <div className="text-[11px] text-muted">{sub as string}</div>}
                   </div>
                 ))}
               </div>
-              <div className="text-[11px] text-coal">
+              <div className="text-[11px] text-muted">
                 Bộ chuẩn: <code>{evalModelCard.dataset}</code> · Cập nhật: {new Date(evalModelCard.generated_at).toLocaleString('vi-VN')}
               </div>
+
+              {(() => {
+                const mc = evalModelCard as unknown as {
+                  split_summary?: Record<string, { total: number; passed: number; pass_rate_pct: number; wilson_ci_95: number[] }>;
+                  bloom_breakdown?: Record<string, { total: number; passed: number; pass_rate_pct: number }>;
+                  sample_errors?: { id: string; group: string; split: string; bloom_level: number; rationale: string }[];
+                };
+                return (
+                  <div className="space-y-2.5 pt-2 border-t border-rule">
+                    {mc.split_summary && (
+                      <div className="grid grid-cols-2 gap-2">
+                        {(['dev', 'holdout_test'] as const).map((sp) => {
+                          const s = mc.split_summary?.[sp];
+                          if (!s) return null;
+                          return (
+                            <div key={sp} className="bg-card rounded-xl border border-rule p-2.5">
+                              <div className="text-muted">{sp === 'dev' ? 'Tập Dev (80%)' : 'Tập Holdout (20%)'}</div>
+                              <div className="font-bold text-heading tabular-nums">
+                                {s.pass_rate_pct}% ({s.passed}/{s.total})
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {mc.bloom_breakdown && (
+                      <div className="flex flex-wrap gap-2">
+                        {(['1', '2', '3'] as const).map((lv) => {
+                          const b = mc.bloom_breakdown?.[lv];
+                          if (!b || b.total === 0) return null;
+                          return (
+                            <span key={lv} className="px-2.5 py-1 rounded-full bg-card border border-rule font-semibold text-heading tabular-nums">
+                              Bloom C{lv}: {b.pass_rate_pct}% ({b.passed}/{b.total})
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {mc.sample_errors && mc.sample_errors.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="font-semibold text-heading">Mẫu lỗi tiêu biểu (tối đa 5 mục):</div>
+                        <ul className="space-y-1">
+                          {mc.sample_errors.slice(0, 5).map((se) => (
+                            <li key={se.id} className="bg-card rounded-lg border border-rule px-2.5 py-1.5 text-[11px]">
+                              <strong className="text-bad">{se.id}</strong> ({se.split}): {se.rationale}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse border border-rule">
+          <div className="overflow-x-auto rounded-xl border border-rule">
+            <table className="w-full text-xs border-collapse">
               <thead>
-                <tr className="bg-mist text-left">
-                  <th className="border border-rule p-2">Nhánh</th>
-                  <th className="border border-rule p-2">Tổng</th>
-                  <th className="border border-rule p-2">Practice (80%)</th>
-                  <th className="border border-rule p-2">Holdout (20%)</th>
-                  <th className="border border-rule p-2">Bloom C1/C2/C3</th>
+                <tr className="bg-subtle text-left text-heading">
+                  <th className="p-2.5 border-b border-rule">Nhánh</th>
+                  <th className="p-2.5 border-b border-rule">Tổng</th>
+                  <th className="p-2.5 border-b border-rule">Practice (80%)</th>
+                  <th className="p-2.5 border-b border-rule">Holdout (20%)</th>
+                  <th className="p-2.5 border-b border-rule">Bloom C1/C2/C3</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-rule">
                 {stats.byTrack.map((row) => (
                   <tr key={row.track}>
-                    <td className="border border-rule p-2 font-semibold">{row.label}</td>
-                    <td className="border border-rule p-2">{row.total}</td>
-                    <td className="border border-rule p-2">{row.practice}</td>
-                    <td className="border border-rule p-2">{row.holdout}</td>
-                    <td className="border border-rule p-2">{row.l1} / {row.l2} / {row.l3}</td>
+                    <td className="p-2.5 font-semibold text-heading">{row.label}</td>
+                    <td className="p-2.5 tabular-nums">{row.total}</td>
+                    <td className="p-2.5 tabular-nums">{row.practice}</td>
+                    <td className="p-2.5 tabular-nums">{row.holdout}</td>
+                    <td className="p-2.5 tabular-nums">{row.l1} / {row.l2} / {row.l3}</td>
                   </tr>
                 ))}
               </tbody>
@@ -266,15 +347,15 @@ export function DataSettingsModal({
           {reports.length > 0 && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <h4 className="text-xs font-bold">Báo lỗi nội dung đã ghi nhận ({reports.length})</h4>
-                <button type="button" onClick={handleExportReports} className="text-xs underline text-cobalt font-semibold cursor-pointer">
+                <h4 className="text-xs font-bold text-heading">Báo lỗi nội dung đã ghi nhận ({reports.length})</h4>
+                <button type="button" onClick={handleExportReports} className="text-xs underline text-brand font-semibold cursor-pointer">
                   Xuất báo lỗi (.json)
                 </button>
               </div>
-              <ul className="text-xs space-y-1 max-h-32 overflow-y-auto border border-rule p-2 bg-mist">
+              <ul className="text-xs space-y-1 max-h-32 overflow-y-auto rounded-xl border border-rule p-3 bg-subtle">
                 {reports.map((r) => (
                   <li key={r.id}>
-                    <strong>{r.question_id}</strong> ({r.kind}): {r.note}
+                    <strong className="text-heading">{r.question_id}</strong> ({r.kind}): {r.note}
                   </li>
                 ))}
               </ul>

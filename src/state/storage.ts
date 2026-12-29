@@ -1,10 +1,61 @@
 // Local-first persistence (mindos.v2 with automatic V1 -> V2 migration from mindos.v1)
-// plus JSON export/import/wipe with strict schema validation.
+// Compact progress-only snapshots + 400ms debounced writes to prevent UI freezes.
 import { defaultState, type MindState } from './schema';
 import { migrateV1ToV2 } from './migrate';
 
 export const STORAGE_KEY = 'mindos.v2';
 export const LEGACY_STORAGE_KEY = 'mindos.v1';
+
+let pendingTimer: number | null = null;
+let pendingState: MindState | null = null;
+
+/** Keep ONLY compact user progress/IDs in localStorage (never static question banks). */
+export function compactStateForStorage(state: MindState): MindState {
+  const dc = state.data_collections;
+  return {
+    meta: { ...state.meta, version: '2.0', last_updated: new Date().toISOString() },
+    settings: { ...state.settings },
+    profile: { ...state.profile },
+    calibration: { ...state.calibration },
+    cognitive_audit: { ...state.cognitive_audit },
+    environment_and_bio: { ...state.environment_and_bio },
+    active_playbook: { ...state.active_playbook },
+    data_collections: {
+      error_log_20_80: dc.error_log_20_80,
+      spaced_repetition_queue: dc.spaced_repetition_queue,
+      two_column_notes: dc.two_column_notes,
+      mnemonics_cards: dc.mnemonics_cards,
+      sticky_monkey_inbox: dc.sticky_monkey_inbox,
+      seinfeld_streak_dates: dc.seinfeld_streak_dates,
+      holdout_test_history: dc.holdout_test_history.slice(0, 30),
+      content_reports: dc.content_reports,
+      practice_history: dc.practice_history.slice(0, 200),
+      focus_sessions: dc.focus_sessions.slice(0, 100),
+      weekly_reviews: dc.weekly_reviews,
+      kumon_goals: dc.kumon_goals,
+      checklists: dc.checklists,
+      bias_scan: dc.bias_scan,
+      screen_time_log: dc.screen_time_log.slice(-7),
+      skill_debt: dc.skill_debt,
+      pareto_wizard: dc.pareto_wizard,
+      jewish_lab: dc.jewish_lab,
+      visualization_log: dc.visualization_log.slice(0, 60),
+      visualization_gain: dc.visualization_gain,
+      visualization_loss: dc.visualization_loss,
+      detox_journal: dc.detox_journal.slice(0, 50),
+      // Raw custom source text lives in IndexedDB (never dump full documents into localStorage or Profile JSON export)
+      custom_sources: [],
+      custom_source_meta: dc.custom_source_meta ?? [],
+    },
+  };
+}
+
+function clearPendingTimer(): void {
+  if (pendingTimer !== null) {
+    window.clearTimeout(pendingTimer);
+    pendingTimer = null;
+  }
+}
 
 export function loadState(): MindState {
   const fallback = defaultState();
@@ -31,18 +82,36 @@ export function loadState(): MindState {
 }
 
 export function saveState(state: MindState): void {
+  clearPendingTimer();
+  pendingState = null;
   try {
-    const next: MindState = {
-      ...state,
-      meta: { ...state.meta, version: '2.0', last_updated: new Date().toISOString() },
-    };
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    const compact = compactStateForStorage(state);
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
   } catch {
     // Storage quota or private mode; UI remains functional in memory.
   }
 }
 
+export function saveStateDebounced(state: MindState, delayMs = 400): void {
+  pendingState = state;
+  clearPendingTimer();
+  pendingTimer = window.setTimeout(() => {
+    flushPendingSave();
+  }, delayMs);
+}
+
+export function flushPendingSave(): void {
+  if (!pendingState) {
+    clearPendingTimer();
+    return;
+  }
+  const snapshot = pendingState;
+  saveState(snapshot);
+}
+
 export function clearState(): MindState {
+  clearPendingTimer();
+  pendingState = null;
   try {
     window.localStorage.removeItem(STORAGE_KEY);
     window.localStorage.removeItem(LEGACY_STORAGE_KEY);
@@ -55,8 +124,7 @@ export function clearState(): MindState {
 export function exportStateJson(state: MindState): string {
   // Never export personal API key into backup JSON by default for safety.
   const sanitized: MindState = {
-    ...state,
-    meta: { ...state.meta, version: '2.0' },
+    ...compactStateForStorage(state),
     settings: { ...state.settings, ai_api_key: '' },
   };
   return JSON.stringify(sanitized, null, 2);

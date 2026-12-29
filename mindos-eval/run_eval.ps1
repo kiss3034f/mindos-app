@@ -9,11 +9,14 @@
 param(
   [ValidateSet('dryrun', 'live', 'draft100')]
   [string]$Mode = 'dryrun',
-  [string]$Dataset = 'data/golden_dataset_sample20.json'
+  [string]$Dataset = 'data/golden_dataset_sample20.json',
+  [int]$BatchSize = 20
 )
 
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = $utf8NoBom
+$OutputEncoding = $utf8NoBom
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
 
@@ -80,7 +83,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cài đặt requirements.txt thất bại.' }
   }
 
-  Load-DotEnv (Join-Path $EvalDir '.env')
+  $LocalEnv = Join-Path $EvalDir '.env'
+  $FallbackEnv = Join-Path $EvalDir '..\..\mindos-eval\.env'
+  if (Test-Path $LocalEnv) {
+    Load-DotEnv $LocalEnv
+  } elseif (Test-Path $FallbackEnv) {
+    Load-DotEnv $FallbackEnv
+  }
 
   if ($Mode -eq 'draft100') {
     Write-Host "[mindos-eval] Soạn thảo Golden Dataset 100 câu nháp từ $Dataset ..." -ForegroundColor Cyan
@@ -106,12 +115,12 @@ try {
   $BaseRun = "baseline_$Mode"
   $MindosRun = "mindos_v2_$Mode"
 
-  Write-Host "[1/4] Chạy bridge MindOS V2 thật (mode=$Mode)..." -ForegroundColor Cyan
-  & node bridge_mindos_sut.mjs --dataset $Dataset --output 'data/preds_mindos_v2.json' --mode $Mode
+  Write-Host "[1/4] Chạy bridge MindOS V2 thật (mode=$Mode, batch-size=$BatchSize)..." -ForegroundColor Cyan
+  & node bridge_mindos_sut.mjs --dataset $Dataset --output 'data/preds_mindos_v2.json' --mode $Mode --batch-size $BatchSize
   if ($LASTEXITCODE -ne 0) { throw 'bridge_mindos_sut.mjs thất bại.' }
 
-  Write-Host "[2/4] Sinh baseline LLM thuần (mode=$Mode)..." -ForegroundColor Cyan
-  & $VenvPy generate_baseline_llm.py --dataset $Dataset --output 'data/preds_pure_llm.json' --mode $Mode
+  Write-Host "[2/4] Sinh baseline LLM thuần (mode=$Mode, batch-size=$BatchSize)..." -ForegroundColor Cyan
+  & $VenvPy generate_baseline_llm.py --dataset $Dataset --output 'data/preds_pure_llm.json' --mode $Mode --batch-size $BatchSize
   if ($LASTEXITCODE -ne 0) { throw 'generate_baseline_llm.py thất bại.' }
 
   Write-Host "[3/4] Chấm điểm baseline ($BaseRun)..." -ForegroundColor Cyan
@@ -124,10 +133,10 @@ try {
 
   Write-Host ''
   Write-Host '[mindos-eval] HOÀN TẤT KIỂM ĐỊNH!' -ForegroundColor Green
-  Write-Host "  - Báo cáo JSON : mindos-eval\reports\eval_results_$MindosRun.json"
-  Write-Host "  - Model Card   : mindos-eval\reports\MODEL_CARD_$MindosRun.md"
-  Write-Host "  - Human Audit  : mindos-eval\reports\human_audit_20pct_$MindosRun.csv"
-  Write-Host '  - Đồng bộ Web  : src\data\eval_model_card.json & public\eval_model_card.json'
+  Write-Host "  - Báo cáo JSON : $EvalDir\reports\eval_results_$MindosRun.json"
+  Write-Host "  - Model Card   : $EvalDir\reports\MODEL_CARD_$MindosRun.md"
+  Write-Host "  - Human Audit  : $EvalDir\reports\human_audit_20pct_$MindosRun.csv"
+  Write-Host '  - Đồng bộ Web  : mindos\src\data\eval_model_card.json & mindos\public\eval_model_card.json'
 } finally {
   Pop-Location
 }
