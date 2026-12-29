@@ -346,7 +346,6 @@ export function SocraticChatDrawer({
             sourceCitations: res.sourceCitations,
             webSources: res.webSources,
             hasExternalAiSupplement: res.hasExternalAiSupplement,
-            webSearchFallbackNotice: res.webSearchFallbackNotice,
           }),
         ]);
       } else {
@@ -769,12 +768,6 @@ export function SocraticChatDrawer({
                                   AI bổ sung — nên đối chiếu SGK
                                 </span>
                               )}
-                            </div>
-                          )}
-
-                          {m.webSearchFallbackNotice && (
-                            <div className="mb-2 rounded-lg bg-warn-soft border border-warn/40 px-2.5 py-1.5 text-[11px] text-warn font-medium">
-                              {m.webSearchFallbackNotice}
                             </div>
                           )}
 

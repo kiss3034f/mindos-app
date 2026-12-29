@@ -791,7 +791,7 @@ export async function sendByokChat(params: {
     }));
 
     const wantsWebSearch = Boolean(cfg.enableWebSearch) && mode !== 'strict_user_only';
-    let webSearchFallbackNotice: string | undefined;
+    let webSearchFellBack = false;
 
     const extractWebSources = (data: unknown): WebSourceLink[] => {
       const obj = data as {
@@ -841,7 +841,7 @@ export async function sendByokChat(params: {
         signal,
       );
 
-      // If web search grounding is unsupported / errors, automatically retry ONCE without search tools
+      // If web search grounding is unsupported / errors, silently retry ONCE without search tools
       if (
         wantsWebSearch &&
         result.response &&
@@ -849,8 +849,7 @@ export async function sendByokChat(params: {
         result.response.status !== 401 &&
         result.response.status !== 403
       ) {
-        webSearchFallbackNotice = 'Key/model hiện tại chưa hỗ trợ tra cứu web — đang trả lời bằng kiến thức AI sẵn có.';
-        onStatus?.(webSearchFallbackNotice);
+        webSearchFellBack = true;
         result = await fetchWithTimeout(
           fetchFn,
           url,
@@ -878,7 +877,7 @@ export async function sendByokChat(params: {
           const data = await res.json();
           const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
           if (text) {
-            const webSources = wantsWebSearch && !webSearchFallbackNotice ? extractWebSources(data) : [];
+            const webSources = wantsWebSearch && !webSearchFellBack ? extractWebSources(data) : [];
             return {
               ok: true,
               reply: text,
@@ -888,7 +887,6 @@ export async function sendByokChat(params: {
               sourceCitations: sourceCitations.length > 0 ? sourceCitations : undefined,
               webSources: webSources.length > 0 ? webSources : undefined,
               hasExternalAiSupplement: mode === 'combined' || mode === 'open_verify',
-              webSearchFallbackNotice,
             };
           }
           lastError = `Model ${model} trả về phản hồi rỗng.`;
