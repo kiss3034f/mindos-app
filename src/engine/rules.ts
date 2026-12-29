@@ -32,10 +32,12 @@ export function buildPlaybook(state: MindState): PlaybookResult {
     }
   };
 
-  // --- 1. Core Strategy (strictly 1) ---
-  const needFoundation = cal.level1_pct < 60 || audit.encoding_active <= 2;
+  // --- 1. Core Strategy (strictly 1; contiguous Bloom thresholds + weekly review override) ---
+  const weeklyFoundationBoost = (weights.foundation_recall ?? 0) >= 15;
+  const needFoundation =
+    cal.level1_pct < 60 || audit.encoding_active <= 2 || (weeklyFoundationBoost && cal.level1_pct < 80);
   const needApplication =
-    (cal.level1_pct >= 70 && (cal.level2_pct < 60 || cal.level3_pct < 60)) || audit.question_reverse_eng <= 2;
+    (cal.level1_pct >= 60 && (cal.level2_pct < 60 || cal.level3_pct < 60)) || audit.question_reverse_eng <= 2;
   const needPareto =
     (env.study_hours_per_day >= 4 && env.progress_feeling <= 2) || env.distraction_triggers.includes('cow');
 
@@ -44,10 +46,13 @@ export function buildPlaybook(state: MindState): PlaybookResult {
     core_strategy = 'foundation_recall';
     if (cal.level1_pct < 60) addWhy('foundation_recall', `Điểm Bloom Cấp 1 đạt ${cal.level1_pct}% (< 60%) — cần vá nền tảng trước.`);
     if (audit.encoding_active <= 2) addWhy('foundation_recall', `Cách ghi nhớ chủ động đạt ${audit.encoding_active}/5 — đang học thụ động (đọc lại/tô màu).`);
+    if (weeklyFoundationBoost && cal.level1_pct < 80) {
+      addWhy('foundation_recall', 'Đánh giá chu kỳ 7 ngày gần nhất ghi nhận lỗi "Hổng nền tảng" lặp lại → tăng trọng số Active Recall + Spaced Repetition.');
+    }
   } else if (needApplication) {
     core_strategy = 'application_lab';
-    if (cal.level1_pct >= 70 && (cal.level2_pct < 60 || cal.level3_pct < 60)) {
-      addWhy('application_lab', `Nền Cấp 1 vững (${cal.level1_pct}%) nhưng Cấp 2 (${cal.level2_pct}%) / Cấp 3 (${cal.level3_pct}%) dưới 60%.`);
+    if (cal.level1_pct >= 60 && (cal.level2_pct < 60 || cal.level3_pct < 60)) {
+      addWhy('application_lab', `Nền Cấp 1 đạt ${cal.level1_pct}% nhưng Cấp 2 (${cal.level2_pct}%) / Cấp 3 (${cal.level3_pct}%) dưới 60% — cần luyện đọc đề & suy luận.`);
     }
     if (audit.question_reverse_eng <= 2) {
       addWhy('application_lab', `Kỹ năng đọc – bóc tách – tự đặt câu hỏi đạt ${audit.question_reverse_eng}/5.`);
@@ -124,6 +129,18 @@ export function buildPlaybook(state: MindState): PlaybookResult {
     pushTech('deep_work_block', 75, 'Học nhiều giờ nhưng hiệu quả thấp / bẫy Con Bò → cần Time Blocking giờ vàng + Single-task + Thanh đo Máy lọc nước.');
   }
 
+  // Weekly review weight boosts (can inject candidates even if onboarding threshold didn't fire)
+  const weeklyTechBoosts: { id: string; base: number; reason: string }[] = [
+    { id: 'holdout_error_checklist', base: 70, reason: 'Đánh giá chu kỳ 7 ngày phát hiện lỗi đọc sót đề / suy luận lặp lại → ưu tiên Phòng 4 bước & Checklist lỗi sai.' },
+    { id: 'anti_procrastination', base: 70, reason: 'Đánh giá chu kỳ 7 ngày cho thấy chuỗi học thưa hoặc có lỗi bẫy tâm lý → tăng ưu tiên Quy tắc 2p + Parkinson 20p + Seinfeld.' },
+    { id: 'kaizen6', base: 70, reason: 'Đánh giá chu kỳ 7 ngày có tần suất học thấp → ưu tiên mức sàn Kaizen 6 phút để giữ đà.' },
+  ];
+  for (const wb of weeklyTechBoosts) {
+    if ((weights[wb.id] ?? 0) >= 15) {
+      pushTech(wb.id, wb.base, wb.reason);
+    }
+  }
+
   // Fallback so every learner gets at least 1–2 concrete execution techniques
   if (candidates.length === 0) {
     pushTech('deep_work_block', 60, 'Thiết lập khung Time Blocking & Hộp xả Con Khỉ để giữ tập trung ổn định.');
@@ -141,7 +158,19 @@ export function buildPlaybook(state: MindState): PlaybookResult {
     }
   }
 
-  candidates.sort((a, b) => b.priority - a.priority);
+  const CANONICAL_ORDER = [
+    'holdout_error_checklist',
+    'kumon_smallwins_reframe',
+    'anti_procrastination',
+    'kaizen6',
+    'dual_notes_mnemonics',
+    'deep_work_block',
+  ];
+  const rankOf = (id: string) => {
+    const idx = CANONICAL_ORDER.indexOf(id);
+    return idx === -1 ? 999 : idx;
+  };
+  candidates.sort((a, b) => (b.priority !== a.priority ? b.priority - a.priority : rankOf(a.id) - rankOf(b.id)));
   const execution_techniques = candidates.slice(0, 2).map((c) => c.id);
 
   // --- 3. Bio-Fix (strictly 1) ---

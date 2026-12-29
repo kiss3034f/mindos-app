@@ -134,9 +134,17 @@ export interface KumonGoal {
   created_at: string;
 }
 
+export interface DetoxEntry {
+  id: string;
+  bias_id: string;
+  kind: '5whys' | 'reframe' | 'sunk_cost' | 'note';
+  answers: string[];
+  created_at: string;
+}
+
 export interface MindState {
   meta: {
-    version: '1.0';
+    version: '2.0';
     consent_accepted: boolean;
     age_confirmed_13plus: boolean;
     guardian_ack_under16: boolean;
@@ -199,6 +207,8 @@ export interface MindState {
     study_hours_per_day: number;
     progress_feeling: number; // 1 (đứng yên) … 5 (tiến bộ rõ)
     distraction_triggers: TrapId[];
+    continuous_study_min: number;
+    last_break_at: string;
   };
   active_playbook: {
     domino_goal: string;
@@ -239,13 +249,16 @@ export interface MindState {
     pareto_wizard: Record<string, string>;
     jewish_lab: Record<string, string>;
     visualization_log: string[];
+    visualization_gain: string;
+    visualization_loss: string;
+    detox_journal: DetoxEntry[];
   };
 }
 
 export function defaultState(now: Date = new Date()): MindState {
   const iso = now.toISOString();
   return {
-    meta: { version: '1.0', consent_accepted: false, age_confirmed_13plus: false, guardian_ack_under16: false, onboarding_done: false, created_at: iso, last_updated: iso },
+    meta: { version: '2.0', consent_accepted: false, age_confirmed_13plus: false, guardian_ack_under16: false, onboarding_done: false, created_at: iso, last_updated: iso },
     settings: { font_scale: 1, reduce_motion: false, ai_enabled: false, ai_provider: 'gemini', ai_api_key: '' },
     profile: {
       track: '', grade_or_context: '', subject_combo: '', ielts_skill: '', self_score: 0, target_score: 0,
@@ -257,6 +270,7 @@ export function defaultState(now: Date = new Date()): MindState {
       fixed_schedule: [], free_long_slots: [], free_micro_slots: [], study_space_quality: 3, has_peer_partner: false,
       weight_kg: 0, bed_time: '23:00', wake_time: '06:30', sleep_hours: 7.5, siesta_enabled: false, post_meal_fatigue: false,
       exercise_freq: 2, water_liters: 1.5, screen_time_hours: 3, study_hours_per_day: 3, progress_feeling: 3, distraction_triggers: [],
+      continuous_study_min: 0, last_break_at: '',
     },
     active_playbook: {
       domino_goal: '', core_strategy: '', execution_techniques: [], bio_fix: '', daily_input_kpi: '', weekly_output_kpi: '',
@@ -269,6 +283,7 @@ export function defaultState(now: Date = new Date()): MindState {
       seinfeld_streak_dates: [], holdout_test_history: [], content_reports: [], practice_history: [], focus_sessions: [],
       weekly_reviews: [], kumon_goals: [], checklists: {}, bias_scan: {}, screen_time_log: [], skill_debt: [],
       pareto_wizard: {}, jewish_lab: {}, visualization_log: [],
+      visualization_gain: '', visualization_loss: '', detox_journal: [],
     },
   };
 }

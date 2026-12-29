@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createCard, reviewCard, dueCards, REVIEW_OFFSETS_DAYS } from './srs';
+import { createCard, reviewCard, dueCards, formatDueLocal, REVIEW_OFFSETS_DAYS } from './srs';
 import { normalizeKey, upsertByKey } from './validate';
 
 const T0 = new Date('2026-12-29T08:00:00');
@@ -45,6 +45,16 @@ describe('Ebbinghaus spaced repetition (24h → 3d → 7d → 30d)', () => {
     const b = createCard({ front: 'b', back: '2', source: 'manual' }, days(-2));
     expect(dueCards([a, b], days(0.5)).map((c) => c.front)).toEqual(['b']);
     expect(dueCards([a, b], days(2)).map((c) => c.front)).toEqual(['b', 'a']);
+  });
+  it('preserves local wall-clock hour on calendar checkpoints (+3d/+7d/+30d) and formats due label', () => {
+    const anchor = new Date(2026, 2, 7, 8, 30, 0); // March 7, 08:30 local
+    let c = createCard({ front: 'dst', back: 'ok', source: 'manual' }, anchor);
+    c = reviewCard(c, true, new Date(2026, 2, 8, 8, 30, 0));
+    const due3 = new Date(c.due_at!);
+    expect(due3.getHours()).toBe(8);
+    expect(due3.getMinutes()).toBe(30);
+    expect(formatDueLocal(c.due_at)).toContain('/');
+    expect(formatDueLocal(null)).toBe('Hoàn tất');
   });
 });
 

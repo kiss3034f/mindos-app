@@ -38,6 +38,20 @@ export function createCard(input: { front: string; back: string; source: CardSou
   };
 }
 
+function addCalendarDaysSafe(anchor: Date, offsetDays: number): Date {
+  // Checkpoint 1 (24h) uses exact +24h; multi-day checkpoints preserve local wall-clock hour across DST.
+  if (offsetDays === 1) return new Date(anchor.getTime() + DAY_MS);
+  return new Date(
+    anchor.getFullYear(),
+    anchor.getMonth(),
+    anchor.getDate() + offsetDays,
+    anchor.getHours(),
+    anchor.getMinutes(),
+    anchor.getSeconds(),
+    anchor.getMilliseconds(),
+  );
+}
+
 export function reviewCard(card: SrsCard, recalled: boolean, now: Date = new Date()): SrsCard {
   const history = [...card.history, { at: now.toISOString(), recalled }];
   if (!recalled) {
@@ -52,13 +66,21 @@ export function reviewCard(card: SrsCard, recalled: boolean, now: Date = new Dat
   }
   const stage = card.stage + 1;
   if (stage >= REVIEW_OFFSETS_DAYS.length) return { ...card, history, stage, status: 'mastered', due_at: null };
-  const anchor = new Date(card.anchor_at).getTime();
-  let due = anchor + REVIEW_OFFSETS_DAYS[stage] * DAY_MS;
-  if (due <= now.getTime()) {
+  const anchor = new Date(card.anchor_at);
+  let dueDate = addCalendarDaysSafe(anchor, REVIEW_OFFSETS_DAYS[stage]);
+  if (dueDate.getTime() <= now.getTime()) {
     // Late review: keep the gap between checkpoints instead of scheduling in the past.
-    due = now.getTime() + (REVIEW_OFFSETS_DAYS[stage] - REVIEW_OFFSETS_DAYS[stage - 1]) * DAY_MS;
+    const gap = REVIEW_OFFSETS_DAYS[stage] - REVIEW_OFFSETS_DAYS[stage - 1];
+    dueDate = addCalendarDaysSafe(now, gap);
   }
-  return { ...card, history, stage, due_at: new Date(due).toISOString() };
+  return { ...card, history, stage, due_at: dueDate.toISOString() };
+}
+
+export function formatDueLocal(dueAt: string | null): string {
+  if (!dueAt) return 'Hoàn tất';
+  const d = new Date(dueAt);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
 export function dueCards(cards: SrsCard[], now: Date = new Date()): SrsCard[] {

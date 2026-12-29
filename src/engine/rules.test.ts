@@ -91,6 +91,38 @@ describe('Playbook If-Then Rule Engine', () => {
     expect(pb.execution_techniques).toContain('kaizen6');
     expect(pb.execution_techniques).toContain('dual_notes_mnemonics');
   });
+
+  it('closes the 60–69% L1 dead zone by routing to application_lab when L2 or L3 < 60%', () => {
+    const pb = buildPlaybook(makeState((s) => {
+      s.calibration.level1_pct = 65;
+      s.calibration.level2_pct = 40;
+      s.calibration.level3_pct = 80;
+    }));
+    expect(pb.core_strategy).toBe('application_lab');
+  });
+
+  it('honors weekly review weights for both core_strategy and execution_techniques', () => {
+    const pb = buildPlaybook(makeState((s) => {
+      s.calibration.level1_pct = 75;
+      s.calibration.level2_pct = 75;
+      s.calibration.level3_pct = 75;
+      s.active_playbook.weights = { foundation_recall: 15, kaizen6: 20 };
+    }));
+    expect(pb.core_strategy).toBe('foundation_recall');
+    expect(pb.execution_techniques).toContain('kaizen6');
+    expect(pb.why_recommended.some((w) => w.target === 'foundation_recall' && w.reasons.join(' ').includes('7 ngày'))).toBe(true);
+    expect(pb.why_recommended.some((w) => w.target === 'kaizen6' && w.reasons.join(' ').includes('7 ngày'))).toBe(true);
+  });
+
+  it('breaks equal-priority ties deterministically and keeps Lean Cap <= 2', () => {
+    const pb = buildPlaybook(makeState((s) => {
+      s.calibration.calibration_gap = 2.0; // 100
+      s.active_playbook.weights = { holdout_error_checklist: 0, anti_procrastination: 10, kaizen6: 15 };
+      s.environment_and_bio.screen_time_hours = 4; // 90 + 10 = 100
+      s.environment_and_bio.free_micro_slots = [{ id: 'm1', start: '12:00', end: '12:20', label: 'Trưa' }]; // 85 + 15 = 100
+    }));
+    expect(pb.execution_techniques).toEqual(['holdout_error_checklist', 'anti_procrastination']);
+  });
 });
 
 describe('Time Blocking scheduler', () => {
@@ -105,5 +137,16 @@ describe('Time Blocking scheduler', () => {
     expect(blocks.map((b) => b.kind)).toEqual(['micro', 'fixed', 'deep']);
     expect(blocks[2].goldenHour).toBe(true);
     expect(blocks[2].activity).toContain('Hàm số bậc hai');
+    expect(blocks[2].overlapWarning).toBeUndefined();
+  });
+
+  it('flags overlap when a deep or micro free slot collides with a fixed schedule block', () => {
+    const s = makeState((st) => {
+      st.environment_and_bio.fixed_schedule = [{ id: 'f1', start: '07:00', end: '11:30', label: 'Học chính khóa' }];
+      st.environment_and_bio.free_long_slots = [{ id: 'l1', start: '10:00', end: '12:00', label: 'Tự học' }];
+    });
+    const blocks = buildTimeBlocks(s);
+    const deep = blocks.find((b) => b.kind === 'deep')!;
+    expect(deep.overlapWarning).toMatch(/Học chính khóa/);
   });
 });

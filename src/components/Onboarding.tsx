@@ -190,6 +190,8 @@ export function Onboarding({
         study_hours_per_day: studyHours,
         progress_feeling: progressFeeling,
         distraction_triggers: triggers,
+        continuous_study_min: initialState.environment_and_bio.continuous_study_min ?? 0,
+        last_break_at: initialState.environment_and_bio.last_break_at ?? '',
       },
     };
     onComplete(draft);
