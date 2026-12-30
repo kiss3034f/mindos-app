@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0F172A" />
+      <stop offset="55%" stop-color="#1E1B4B" />
+      <stop offset="100%" stop-color="#312E81" />
+    </linearGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4F46E5" />
+      <stop offset="100%" stop-color="#7C3AED" />
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)" />
+  <circle cx="1040" cy="120" r="220" fill="#4F46E5" opacity="0.2" />
+  <circle cx="160" cy="540" r="180" fill="#10B981" opacity="0.14" />
+  <rect x="88" y="132" width="88" height="88" rx="22" fill="url(#badge)" />
+  <text x="132" y="193" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="800" font-size="52" fill="#FFFFFF">M</text>
+  <text x="200" y="194" font-family="system-ui, -apple-system, sans-serif" font-weight="800" font-size="56" fill="#FFFFFF">MindOS</text>
+  <text x="88" y="302" font-family="system-ui, -apple-system, sans-serif" font-weight="700" font-size="44" fill="#F8FAFC">Hệ điều hành Tư duy Học tập Cá nhân hóa</text>
+  <text x="88" y="362" font-family="system-ui, -apple-system, sans-serif" font-weight="400" font-size="26" fill="#CBD5E1">100% Cục bộ · Khóa đáp án 4 bước Socratic · Kho nguồn cá nhân &amp; Active Recall</text>
+  <rect x="88" y="424" width="230" height="48" rx="24" fill="#10B981" opacity="0.18" stroke="#34D399" stroke-width="1.5" />
+  <text x="203" y="456" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="600" font-size="20" fill="#6EE7B7">Privacy-First · BYOK</text>
+  <rect x="336" y="424" width="236" height="48" rx="24" fill="#4F46E5" opacity="0.25" stroke="#818CF8" stroke-width="1.5" />
+  <text x="454" y="456" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="600" font-size="20" fill="#C7D2FE">Offline Ready · PWA</text>
+  <rect x="590" y="424" width="260" height="48" rx="24" fill="#7C3AED" opacity="0.22" stroke="#A78BFA" stroke-width="1.5" />
+  <text x="720" y="456" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="600" font-size="20" fill="#DDD6FE">KaTeX &amp; Multimodal AI</text>
+</svg>

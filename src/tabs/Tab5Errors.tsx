@@ -7,6 +7,7 @@ import { createCard } from '../engine/srs';
 import { normalizeKey, upsertByKey } from '../engine/validate';
 import { uid } from '../engine/time';
 import { Accordion, Pagination, ReportErrorButton, SourceBadge } from '../components/Common';
+import { MathText } from '../components/MathText';
 import { IconErrors, IconShield, IconTarget } from '../components/Icons';
 
 export function Tab5Errors({
@@ -351,7 +352,7 @@ export function Tab5Errors({
                 <span className="font-bold text-heading">Câu {idx + 1}/{holdoutPool.length} · {q.subject} — {q.topic}</span>
                 <span className="tag">{BLOOM_LABEL[q.bloom_level]} · holdout_test</span>
               </div>
-              <p className="text-sm whitespace-pre-line font-medium text-heading leading-relaxed">{q.stem}</p>
+              <p className="text-sm whitespace-pre-line font-medium text-heading leading-relaxed"><MathText text={q.stem} /></p>
               <div className="space-y-2">
                 {q.options.map((opt, oi) => (
                   <label
@@ -363,7 +364,7 @@ export function Tab5Errors({
                     }`}
                   >
                     <input type="radio" name={`ho_${q.id}`} checked={hChoices[q.id] === oi} onChange={() => setHChoices((p) => ({ ...p, [q.id]: oi }))} className="mt-1" />
-                    <span><strong>{['A', 'B', 'C', 'D'][oi]}.</strong> {opt}</span>
+                    <span><strong>{['A', 'B', 'C', 'D'][oi]}.</strong> <MathText text={opt} /></span>
                   </label>
                 ))}
               </div>
@@ -426,7 +427,7 @@ export function Tab5Errors({
               {topPareto.map((e) => (
                 <li key={e.id} className="rounded-xl border-l-4 border-l-bad bg-bad-soft p-3">
                   <div className="font-bold text-heading">[{e.occurrences}×] {e.topic} — {ROOT_CAUSE_LABEL[e.root_cause]}</div>
-                  <div className="text-body mt-0.5 line-clamp-2">{e.text}</div>
+                  <div className="text-body mt-0.5 line-clamp-2"><MathText text={e.text} /></div>
                 </li>
               ))}
             </ul>
@@ -661,8 +662,8 @@ export function Tab5Errors({
                     </button>
                   </div>
                 </div>
-                <p className="text-heading">{e.text}</p>
-                {e.note && <p className="text-muted"><strong>Ghi chú:</strong> {e.note}</p>}
+                <p className="text-heading"><MathText text={e.text} /></p>
+                {e.note && <p className="text-muted"><strong>Ghi chú:</strong> <MathText text={e.note} /></p>}
               </article>
             ))}
             <Pagination page={errorSlice.safePage} totalItems={visibleErrors.length} pageSize={10} onPageChange={setErrPage} />

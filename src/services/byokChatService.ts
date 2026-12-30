@@ -13,21 +13,34 @@ import { uid } from '../engine/time';
 import {
   buildExcerptSnippet,
   buildGroundedContext,
+  MAX_RAG_USER_CHUNKS,
   runOfflineSourceStudyAction,
   STRICT_NOT_FOUND_MESSAGE,
   type GeneratedRecallCard,
   type SourceStudyAction,
   type StoredCustomSource,
 } from './sourceRetrieval';
+import {
+  evaluateResponseConfidence,
+  type ConfidenceVerdict,
+} from './confidenceEvaluator';
 
 export const SESSION_KEY_STORAGE = 'mindos_session_api_key_v1';
 export const LOCAL_KEY_STORAGE = 'mindos_user_api_key_v1';
 export const BYOK_PREFS_STORAGE = 'mindos_byok_prefs_v1';
+export const QUICK_ACTION_CACHE_STORAGE = 'mindos_quick_action_cache_v1';
+
+export const DEFAULT_HISTORY_WINDOW = 6;
+export const OLDER_ASSISTANT_MAX_CHARS = 400;
+export const NORMAL_MAX_OUTPUT_TOKENS = 700;
+export const QUICK_ACTION_MAX_OUTPUT_TOKENS = 1200;
+const QUICK_ACTION_CACHE_MAX_ENTRIES = 24;
 
 export const GEMINI_MODELS = [
   'gemini-3.5-flash-lite',
-  'gemini-3.5-flash',
-  'gemini-3-flash',
+  'gemini-flash-lite-latest',
+  'gemini-3.1-flash-lite',
+  'gemini-3-flash-preview',
 ] as const;
 
 export type GeminiModel = (typeof GEMINI_MODELS)[number];
@@ -58,6 +71,13 @@ export interface SourceCitationPill {
   excerpt: string;
 }
 
+export interface ChatImageAttachment {
+  mimeType: string;
+  base64: string;
+  dataUrl?: string;
+  sizeKB?: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -71,6 +91,11 @@ export interface ChatMessage {
   webSources?: WebSourceLink[];
   hasExternalAiSupplement?: boolean;
   webSearchFallbackNotice?: string;
+  cached?: boolean;
+  imagePreviewUrl?: string;
+  confidence?: ConfidenceVerdict;
+  adaptiveTuningNotice?: string;
+  queryForFeedback?: string;
 }
 
 export interface ByokConfig {
@@ -101,6 +126,17 @@ export interface ByokReplyResult {
   webSources?: WebSourceLink[];
   hasExternalAiSupplement?: boolean;
   webSearchFallbackNotice?: string;
+  cached?: boolean;
+  confidence?: ConfidenceVerdict;
+  adaptiveTuningNotice?: string;
+}
+
+export interface AdaptiveChatContext {
+  lessonsBlock?: string;
+  ultraConcise?: boolean;
+  minRelevanceScore?: number;
+  pastSimilarErrorCount?: number;
+  tuningNotices?: string[];
 }
 
 export interface GroundingOptions {
@@ -118,19 +154,6 @@ export const DEFAULT_BYOK_CONFIG: ByokConfig = {
   customBaseUrl: 'http://localhost:11434/v1/chat/completions',
   customModel: 'qwen2.5:7b',
   enableWebSearch: false,
-};
-
-const TAB_NAMES: Record<ChatContextTab, string> = {
-  profile: 'Hồ sơ & Phác đồ 20/80',
-  focus: 'Trạm Tập trung',
-  practice: 'Phòng Đọc đề 4 bước',
-  memory: 'Xưởng Ghi nhớ',
-  errors: 'Sổ Lỗi Sai & Holdout 20%',
-  lab: 'Bio-Mind Lab',
-  today: 'Hôm nay',
-  study: 'Phòng Học',
-  progress: 'Tiến độ & Lỗi sai',
-  vault: 'Kho Phương pháp',
 };
 
 function safeStorageGet(store: Storage | undefined, key: string): string {
@@ -237,67 +260,208 @@ export function isByokActive(cfg: ByokConfig): boolean {
   return cfg.customBaseUrl.trim().length > 0;
 }
 
-/** Compact anti-cheating Socratic system prompt. NEVER includes hidden answers. */
+export function resolveMaxOutputTokens(studyAction?: SourceStudyAction): number {
+  if (
+    studyAction === 'summary_20_80' ||
+    studyAction === 'active_recall_3' ||
+    studyAction === 'compare_table'
+  ) {
+    return QUICK_ACTION_MAX_OUTPUT_TOKENS;
+  }
+  return NORMAL_MAX_OUTPUT_TOKENS;
+}
+
+/** Deterministic dual-32-bit FNV-1a hash (16-char hex) for quick-action cache keys. */
+function hashString(str: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+}
+
+const quickActionMemCache = new Map<string, ByokReplyResult>();
+
+export function computeQuickActionCacheKey(params: {
+  action: SourceStudyAction;
+  mode: GroundingMode;
+  includeMindosKb: boolean;
+  providerKey: string;
+  sources: StoredCustomSource[];
+}): string {
+  const enabled = [...params.sources.filter((s) => s.enabled)].sort((a, b) => a.id.localeCompare(b.id));
+  const sourceIds = enabled.map((s) => s.id).join(',');
+  const contentHash = hashString(enabled.map((s) => `${s.id}\x1f${s.title}\x1f${s.rawText}`).join('\x1e'));
+  const kbFlag = params.mode === 'combined' && params.includeMindosKb ? 'kb1' : 'kb0';
+  return `${params.action}|${params.mode}|${kbFlag}|${params.providerKey}|${sourceIds}|${contentHash}`;
+}
+
+function readQuickActionCache(key: string): ByokReplyResult | null {
+  const memHit = quickActionMemCache.get(key);
+  if (memHit) return memHit;
+
+  const sess = typeof window !== 'undefined' ? window.sessionStorage : undefined;
+  const raw = safeStorageGet(sess, QUICK_ACTION_CACHE_STORAGE);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, ByokReplyResult>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v === 'object' && v.ok && typeof v.reply === 'string') {
+        quickActionMemCache.set(k, v);
+      }
+    }
+    return quickActionMemCache.get(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeQuickActionCache(key: string, value: ByokReplyResult): void {
+  const entry: ByokReplyResult = { ...value, cached: undefined };
+  quickActionMemCache.delete(key);
+  quickActionMemCache.set(key, entry);
+  while (quickActionMemCache.size > QUICK_ACTION_CACHE_MAX_ENTRIES) {
+    const oldestKey = quickActionMemCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    quickActionMemCache.delete(oldestKey);
+  }
+  const sess = typeof window !== 'undefined' ? window.sessionStorage : undefined;
+  try {
+    const obj: Record<string, ByokReplyResult> = {};
+    for (const [k, v] of quickActionMemCache.entries()) {
+      obj[k] = v;
+    }
+    safeStorageSet(sess, QUICK_ACTION_CACHE_STORAGE, JSON.stringify(obj));
+  } catch {
+    // ignore serialization / quota errors
+  }
+}
+
+export function clearQuickActionCache(): void {
+  quickActionMemCache.clear();
+  const sess = typeof window !== 'undefined' ? window.sessionStorage : undefined;
+  safeStorageRemove(sess, QUICK_ACTION_CACHE_STORAGE);
+}
+
+function buildActiveSubjectLevel(
+  state: MindState,
+  activeQuestion: ActiveQuestionContext | null,
+): { subject: string; level: string } {
+  const p = state.profile;
+  const subject =
+    activeQuestion?.subject?.trim() ||
+    (p.selected_subjects && p.selected_subjects.length > 0 ? p.selected_subjects.slice(0, 3).join(', ') : '') ||
+    p.subject_combo.trim() ||
+    (p.ielts_skill.trim() ? `IELTS ${p.ielts_skill.trim()}` : '') ||
+    p.track ||
+    'Chung';
+
+  let level = '';
+  if (activeQuestion) {
+    level = `Bloom C${activeQuestion.bloom_level}`;
+  } else {
+    const cal = state.calibration;
+    const hasCal = cal.level1_pct > 0 || cal.level2_pct > 0 || cal.level3_pct > 0;
+    const bloomTier = hasCal
+      ? cal.level1_pct < 70
+        ? 'Nền tảng (C1)'
+        : cal.level2_pct < 70
+        ? 'Vận dụng (C2)'
+        : 'Nâng cao (C3)'
+      : '';
+    const grade = p.grade_or_context.trim();
+    level = [grade, bloomTier].filter(Boolean).join(' · ') || p.track || 'Cơ bản';
+  }
+  return { subject, level };
+}
+
+/** Compact anti-cheating Socratic system prompt (< 180 words before RAG). NEVER includes hidden answers. */
 export function buildSocraticSystemPrompt(
   state: MindState,
   activeTab: ChatContextTab,
   activeQuestion: ActiveQuestionContext | null,
   grounding?: { mode: GroundingMode; promptBlock: string },
+  adaptive?: { lessonsBlock?: string; ultraConcise?: boolean },
 ): string {
-  const cal = state.calibration;
-  const pb = state.active_playbook;
-  const coreName = METHODS[pb.core_strategy]?.id ?? pb.core_strategy ?? 'foundation_recall';
-  const execNames = (pb.execution_techniques ?? []).slice(0, 2).join(',') || 'none';
-  const bioName = pb.bio_fix || 'bio_maintain';
-  const track = state.profile.track || 'THPT_TLH';
+  const conciseLine = adaptive?.ultraConcise
+    ? '- Ngắn gọn: trả lời tối đa 5 dòng gạch đầu dòng ngắn gọn; chỉ chi tiết khi người học yêu cầu rõ.'
+    : '- Ngắn gọn: trả lời súc tích, gạch đầu dòng; chỉ giải thích chi tiết khi người học yêu cầu rõ.';
+  const lessonsTail = adaptive?.lessonsBlock ? `\n${adaptive.lessonsBlock}` : '';
 
   if (grounding && grounding.mode === 'strict_user_only') {
     const strictLines = [
-      'Bạn là Trợ lý Socratic & Chavruta của MindOS (tiếng Việt, súc tích).',
-      'CHẾ ĐỘ CHỈ DÙNG NGUỒN NGƯỜI HỌC CHỌN (STRICT GROUNDING): CHỈ ĐƯỢC trả lời dựa trên nội dung trong thẻ <USER_SOURCES>. Tuyệt đối KHÔNG dùng kiến thức ngoài hay kiến thức nền MindOS.',
-      'Mọi ý trả lời phải trích dẫn đúng định dạng: [Nguồn: <Tên nguồn> • Đoạn #<n>]. Giữ hướng dẫn Socratic không giải bài hộ.',
-      `Nếu thông tin không có trong <USER_SOURCES>, BẮT BUỘC trả lời nguyên văn: "${STRICT_NOT_FOUND_MESSAGE}"`,
+      'Trợ lý Socratic & Chavruta MindOS (tiếng Việt).',
+      '- CHỈ dựa vào <USER_SOURCES>; tuyệt đối không dùng kiến thức ngoài hay MindOS.',
+      '- Trích dẫn mọi ý theo mẫu: [Nguồn: <Tên> • Đoạn #<n>].',
+      '- Socratic: KHÔNG cho đáp án cuối khi người học chưa tự nêu cách làm.',
+      conciseLine,
+      `- Nếu nguồn không có thông tin, đáp nguyên văn: "${STRICT_NOT_FOUND_MESSAGE}"`,
       grounding.promptBlock || '<USER_SOURCES>(Trống)</USER_SOURCES>',
     ];
-    return strictLines.join('\n').slice(0, 4800);
+    return `${strictLines.join('\n')}${lessonsTail}`.slice(0, 7400);
   }
 
+  const { subject, level } = buildActiveSubjectLevel(state, activeQuestion);
   const lines = [
-    'Bạn là Trợ lý Socratic & Chavruta của MindOS (chỉ dùng tiếng Việt, ngắn gọn, gạch đầu dòng rõ ràng).',
-    'LUẬT BẤT BIẾN: KHÔNG cho đáp án cuối hoặc viết bài hoàn chỉnh khi người học chưa tự nêu cách làm. Luôn dẫn 4 bước: (1) Khóa dữ kiện/bẫy → (2) Hỏi ngược 1-2 câu Socrates → (3) Phản biện suy luận của người học → (4) Yêu cầu tóm tắt Feynman.',
-    'AN TOÀN: Từ chối kê đơn thuốc/lịch ngủ nguy hiểm; nếu thiếu dữ kiện thì nói rõ không đủ căn cứ.',
-    `Hồ sơ: track=${track}, Bloom C1=${cal.level1_pct}%/C2=${cal.level2_pct}%/C3=${cal.level3_pct}%, Gap=${cal.calibration_gap}, Playbook=${coreName}|${execNames}|${bioName}, Tab=${TAB_NAMES[activeTab]}.`,
+    'Trợ lý Socratic & Chavruta MindOS (tiếng Việt).',
+    '- Luật Socratic: KHÔNG cho đáp án cuối/bài giải hoàn chỉnh khi người học chưa tự làm; dẫn 4 bước: khóa dữ kiện → hỏi ngược 1-2 câu → phản biện → tóm tắt Feynman.',
+    conciseLine,
+    '- An toàn: từ chối kê đơn thuốc/lịch ngủ nguy hiểm; thiếu dữ kiện thì nói rõ.',
+    `- Ngữ cảnh: Môn=${subject} | Mức=${level}.`,
   ];
 
   if (activeTab === 'practice' && activeQuestion) {
-    const compactStem = activeQuestion.stem.replace(/\s+/g, ' ').trim().slice(0, 220);
+    const compactStem = activeQuestion.stem.replace(/\s+/g, ' ').trim().slice(0, 200);
     lines.push(
-      `Câu đang mở (Bước ${activeQuestion.step}/4, KHÔNG tiết lộ đáp án): [${activeQuestion.id}] ${activeQuestion.topic} (Cấp ${activeQuestion.bloom_level}) — "${compactStem}"`,
+      `- Đề đang mở (Bước ${activeQuestion.step}/4, khóa đáp án): [${activeQuestion.id}] ${activeQuestion.topic} (C${activeQuestion.bloom_level}) — "${compactStem}"`,
     );
   }
 
-  if (grounding && grounding.promptBlock) {
-    if (grounding.mode === 'combined') {
-      lines.push(
-        'NGUỒN ĐỐI CHIẾU: Phân biệt rõ [Nguồn của bạn: ...] và [Kho MindOS: ...]. Không trộn lẫn trích dẫn.',
-        grounding.promptBlock,
-      );
-    } else if (grounding.mode === 'open_verify') {
-      lines.push(
-        'NGUỒN ƯU TIÊN: Ưu tiên trích dẫn từ nguồn người học trước. Mọi ý bổ sung ngoài nguồn phải gắn nhãn "Kiến thức mở rộng (cần đối chiếu SGK)".',
-        grounding.promptBlock,
-      );
-    }
-    return lines.join('\n').slice(0, 4800);
+  if (grounding?.mode === 'open_verify') {
+    lines.push('- AI tự do: gắn nhãn "Kiến thức mở rộng (cần đối chiếu SGK)" cho kiến thức ngoài.');
+    return `${lines.join('\n')}${lessonsTail}`.slice(0, 1400);
   }
 
-  return lines.join('\n').slice(0, 980);
+  if (grounding?.mode === 'combined' && grounding.promptBlock) {
+    lines.push(
+      '- Nguồn: tách rõ [Nguồn của bạn: ...] và [Kho MindOS: ...], không trộn trích dẫn.',
+      grounding.promptBlock,
+    );
+    return `${lines.join('\n')}${lessonsTail}`.slice(0, 7400);
+  }
+
+  return `${lines.join('\n')}${lessonsTail}`.slice(0, 1400);
 }
 
-/** Token-saving sliding window: only the last 8 messages (4 turns). */
-export function sliceMessagesWindow(messages: ChatMessage[], maxMessages = 8): ChatMessage[] {
+/** Token-saving sliding window: last 6 messages, older assistant replies truncated to ~400 chars. */
+export function sliceMessagesWindow(
+  messages: ChatMessage[],
+  maxMessages = DEFAULT_HISTORY_WINDOW,
+  olderAssistantMaxChars = OLDER_ASSISTANT_MAX_CHARS,
+): ChatMessage[] {
   if (maxMessages <= 0) return [];
-  return messages.slice(-maxMessages);
+  const sliced = messages.slice(-maxMessages);
+  const cutoff = sliced.length - 2;
+  return sliced.map((m, idx) => {
+    if (
+      m.role === 'assistant' &&
+      idx < cutoff &&
+      olderAssistantMaxChars > 0 &&
+      m.content.length > olderAssistantMaxChars
+    ) {
+      return {
+        ...m,
+        content: `${m.content.slice(0, Math.max(1, olderAssistantMaxChars - 1)).trimEnd()}…`,
+      };
+    }
+    return m;
+  });
 }
 
 export function getStarterPillsForTab(activeTab: ChatContextTab): string[] {
@@ -350,7 +514,7 @@ export function answerOfflineSocratic(
       mode: 'strict_user_only',
       sources: enabled,
       includeMindosKb: false,
-      topK: 4,
+      topK: MAX_RAG_USER_CHUNKS,
     });
     if (ctx.userChunks.length === 0) {
       return STRICT_NOT_FOUND_MESSAGE;
@@ -365,11 +529,18 @@ export function answerOfflineSocratic(
     ].join('\n');
   }
 
-  // COMBINED / OPEN_VERIFY mode: prepend relevant user source excerpts when matched
+  // COMBINED mode: prepend relevant user source excerpts when matched.
+  // Never inject source chunks when grounding mode is open_verify ("AI ngoài tự do").
   const enabled = sources.filter((s) => s.enabled);
   const combinedCtx =
-    enabled.length > 0
-      ? buildGroundedContext({ query: userText, mode, sources: enabled, includeMindosKb, topK: 3 })
+    mode !== 'open_verify' && enabled.length > 0
+      ? buildGroundedContext({
+          query: userText,
+          mode,
+          sources: enabled,
+          includeMindosKb,
+          topK: MAX_RAG_USER_CHUNKS,
+        })
       : null;
   const userSourcePrefix =
     combinedCtx && combinedCtx.userChunks.length > 0
@@ -681,6 +852,8 @@ export async function sendByokChat(params: {
   activeQuestion: ActiveQuestionContext | null;
   messages: ChatMessage[];
   grounding?: GroundingOptions;
+  image?: ChatImageAttachment;
+  adaptiveContext?: AdaptiveChatContext;
   onStatus?: (msg: string) => void;
   fetchFn?: typeof fetch;
   signal?: AbortSignal;
@@ -693,47 +866,125 @@ export async function sendByokChat(params: {
     activeQuestion,
     messages,
     grounding,
+    image,
+    adaptiveContext,
     onStatus,
     fetchFn = fetch,
     signal,
     timeoutMs = CHAT_REQUEST_TIMEOUT_MS,
   } = params;
-  const windowMsgs = sliceMessagesWindow(messages, 8);
+  const adaptiveNotice = adaptiveContext?.tuningNotices?.filter(Boolean).join(' ') || undefined;
+  const pastSimilarErrorCount = adaptiveContext?.pastSimilarErrorCount ?? 0;
+  const minScore = adaptiveContext?.minRelevanceScore ?? 0.45;
+  const windowMsgs = sliceMessagesWindow(messages, DEFAULT_HISTORY_WINDOW);
   const lastUserMsg = [...windowMsgs].reverse().find((m) => m.role === 'user')?.content ?? '';
 
   const mode: GroundingMode = grounding?.groundingMode ?? 'combined';
   const sources = grounding?.sources ?? [];
   const includeMindosKb = grounding?.includeMindosKb ?? true;
+  const maxOutputTokens = resolveMaxOutputTokens(grounding?.studyAction);
+  const activeProviderKey = !isByokActive(cfg)
+    ? 'offline'
+    : cfg.provider === 'gemini'
+    ? `gemini:${cfg.geminiModel}`
+    : `custom:${cfg.customModel.trim() || 'qwen2.5:7b'}`;
+  const quickActionCacheKey =
+    grounding?.studyAction && !image && sources.some((s) => s.enabled)
+      ? computeQuickActionCacheKey({
+          action: grounding.studyAction,
+          mode,
+          includeMindosKb,
+          providerKey: activeProviderKey,
+          sources,
+        })
+      : null;
+
+  if (quickActionCacheKey) {
+    const cached = readQuickActionCache(quickActionCacheKey);
+    if (cached) {
+      return { ...cached, cached: true };
+    }
+  }
 
   // One-click NotebookLM Active Recall / Summary / Compare / Chavruta actions always work cleanly offline with card payloads
   if (grounding?.studyAction && !isByokActive(cfg)) {
     const actionRes = runOfflineSourceStudyAction(grounding.studyAction, sources);
-    return {
+    const enabledCount = sources.filter((s) => s.enabled).length;
+    const confidence = evaluateResponseConfidence({
+      groundingMode: mode,
+      reply: actionRes.reply,
+      topRetrievalScore: enabledCount > 0 ? 1.5 : 0,
+      retrievedChunkCount: Math.min(3, enabledCount),
+      pastSimilarErrorCount,
+    });
+    const out: ByokReplyResult = {
       ok: true,
       reply: actionRes.reply,
       mode: 'offline',
       generatedRecallCards: actionRes.recallCards,
+      confidence,
+      adaptiveTuningNotice: adaptiveNotice,
     };
+    if (quickActionCacheKey && out.reply.trim()) {
+      writeQuickActionCache(quickActionCacheKey, out);
+    }
+    return out;
   }
 
   // Zero-Key Offline Fallback Mode
   if (!isByokActive(cfg)) {
+    if (image) {
+      return {
+        ok: true,
+        reply:
+          'Để đọc đề bài và công thức từ hình ảnh, bạn hãy gắn **API Key cá nhân (BYOK)** ở biểu tượng **bánh răng** góc trên (xem hướng dẫn 60 giây miễn phí). Khóa chỉ lưu trên máy bạn và gửi thẳng tới Google.',
+        mode: 'offline',
+        confidence: evaluateResponseConfidence({
+          groundingMode: 'open_verify',
+          reply: '',
+          topRetrievalScore: 0,
+          retrievedChunkCount: 0,
+          pastSimilarErrorCount,
+        }),
+      };
+    }
     const reply = answerOfflineSocratic(lastUserMsg, state, activeTab, activeQuestion, grounding);
-    const offlineCitations: SourceCitationPill[] =
+    const offlineCtx =
       sources.some((s) => s.enabled) && (mode === 'strict_user_only' || mode === 'combined')
-        ? buildGroundedContext({ query: lastUserMsg, mode, sources, includeMindosKb, topK: 4 }).userChunks.map((c) => ({
-            sourceId: c.sourceId,
-            sourceTitle: c.sourceTitle,
-            chunkIndex: c.chunkIndex,
-            label: `Nguồn: ${c.sourceTitle} • Đoạn #${c.chunkIndex}`,
-            excerpt: buildExcerptSnippet(c.text, lastUserMsg, 260),
-          }))
-        : [];
+        ? buildGroundedContext({
+            query: lastUserMsg,
+            mode,
+            sources,
+            includeMindosKb,
+            topK: MAX_RAG_USER_CHUNKS,
+            fallbackToLeadChunks: Boolean(grounding?.studyAction),
+            minScore,
+          })
+        : null;
+    const offlineCitations: SourceCitationPill[] = (offlineCtx?.userChunks ?? []).map((c) => ({
+      sourceId: c.sourceId,
+      sourceTitle: c.sourceTitle,
+      chunkIndex: c.chunkIndex,
+      label: `Nguồn: ${c.sourceTitle} • Đoạn #${c.chunkIndex}`,
+      excerpt: buildExcerptSnippet(c.text, lastUserMsg, 260),
+    }));
+    const isStrictNotFound = reply.trim() === STRICT_NOT_FOUND_MESSAGE;
+    const confidence = evaluateResponseConfidence({
+      groundingMode: mode,
+      reply,
+      topRetrievalScore: offlineCtx?.topRetrievalScore ?? 0,
+      retrievedChunkCount: offlineCtx?.userChunks.length ?? 0,
+      sourceCitations: offlineCitations,
+      pastSimilarErrorCount,
+      isStrictNotFound,
+    });
     return {
       ok: true,
       reply,
       mode: 'offline',
       sourceCitations: offlineCitations.length > 0 ? offlineCitations : undefined,
+      confidence,
+      adaptiveTuningNotice: adaptiveNotice,
     };
   }
 
@@ -741,7 +992,15 @@ export async function sendByokChat(params: {
     mode === 'open_verify'
       ? null
       : sources.length > 0 || mode === 'strict_user_only'
-      ? buildGroundedContext({ query: lastUserMsg, mode, sources, includeMindosKb, topK: 4 })
+      ? buildGroundedContext({
+          query: lastUserMsg,
+          mode,
+          sources,
+          includeMindosKb,
+          topK: MAX_RAG_USER_CHUNKS,
+          fallbackToLeadChunks: Boolean(grounding?.studyAction),
+          minScore,
+        })
       : null;
 
   const sourceCitations: SourceCitationPill[] = (groundedCtx?.userChunks ?? []).map((c) => ({
@@ -759,6 +1018,13 @@ export async function sendByokChat(params: {
         ok: true,
         reply: 'Chưa có nguồn cá nhân nào đang được bật. Hãy tick chọn ít nhất 1 nguồn trong thanh nguồn hoặc Kho Nguồn cá nhân.',
         mode: 'offline',
+        confidence: evaluateResponseConfidence({
+          groundingMode: 'strict_user_only',
+          reply: '',
+          topRetrievalScore: 0,
+          retrievedChunkCount: 0,
+          pastSimilarErrorCount,
+        }),
       };
     }
     if ((groundedCtx?.userChunks.length ?? 0) === 0 && !grounding?.studyAction) {
@@ -766,6 +1032,13 @@ export async function sendByokChat(params: {
         ok: true,
         reply: STRICT_NOT_FOUND_MESSAGE,
         mode: 'offline',
+        confidence: evaluateResponseConfidence({
+          groundingMode: 'strict_user_only',
+          reply: STRICT_NOT_FOUND_MESSAGE,
+          topRetrievalScore: 0,
+          retrievedChunkCount: 0,
+          isStrictNotFound: true,
+        }),
       };
     }
   }
@@ -774,7 +1047,15 @@ export async function sendByokChat(params: {
     state,
     activeTab,
     activeQuestion,
-    groundedCtx ? { mode, promptBlock: groundedCtx.formattedPromptBlock } : undefined,
+    mode === 'open_verify'
+      ? { mode: 'open_verify', promptBlock: '' }
+      : groundedCtx
+      ? { mode, promptBlock: groundedCtx.formattedPromptBlock }
+      : undefined,
+    {
+      lessonsBlock: adaptiveContext?.lessonsBlock,
+      ultraConcise: adaptiveContext?.ultraConcise,
+    },
   );
 
   const offlineCards =
@@ -785,10 +1066,23 @@ export async function sendByokChat(params: {
   if (cfg.provider === 'gemini') {
     const key = cfg.apiKey.trim();
     const chain = buildGeminiFallbackChain(cfg.geminiModel); // Max 2 models
-    const contents = windowMsgs.map((m) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    }));
+    let lastUserIdx = -1;
+    for (let idx = windowMsgs.length - 1; idx >= 0; idx--) {
+      if (windowMsgs[idx].role === 'user') {
+        lastUserIdx = idx;
+        break;
+      }
+    }
+    const contents = windowMsgs.map((m, idx) => {
+      const parts: Record<string, unknown>[] = [{ text: m.content }];
+      if (image && idx === lastUserIdx) {
+        parts.push({ inlineData: { mimeType: image.mimeType, data: image.base64 } });
+      }
+      return {
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts,
+      };
+    });
 
     const wantsWebSearch = Boolean(cfg.enableWebSearch) && mode !== 'strict_user_only';
     let webSearchFellBack = false;
@@ -824,7 +1118,7 @@ export async function sendByokChat(params: {
       const makeBody = (withSearch: boolean) => {
         const payload: Record<string, unknown> = {
           systemInstruction: { parts: [{ text: systemPrompt }] },
-          generationConfig: { temperature: mode === 'strict_user_only' ? 0.15 : 0.4, maxOutputTokens: 700 },
+          generationConfig: { temperature: mode === 'strict_user_only' ? 0.15 : 0.4, maxOutputTokens },
           contents,
         };
         if (withSearch) {
@@ -878,7 +1172,16 @@ export async function sendByokChat(params: {
           const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
           if (text) {
             const webSources = wantsWebSearch && !webSearchFellBack ? extractWebSources(data) : [];
-            return {
+            const confidence = evaluateResponseConfidence({
+              groundingMode: mode,
+              reply: text,
+              topRetrievalScore: groundedCtx?.topRetrievalScore ?? 0,
+              retrievedChunkCount: groundedCtx?.userChunks.length ?? 0,
+              sourceCitations,
+              pastSimilarErrorCount,
+              isStrictNotFound: text.trim() === STRICT_NOT_FOUND_MESSAGE,
+            });
+            const out: ByokReplyResult = {
               ok: true,
               reply: text,
               mode: 'gemini',
@@ -887,7 +1190,13 @@ export async function sendByokChat(params: {
               sourceCitations: sourceCitations.length > 0 ? sourceCitations : undefined,
               webSources: webSources.length > 0 ? webSources : undefined,
               hasExternalAiSupplement: mode === 'combined' || mode === 'open_verify',
+              confidence,
+              adaptiveTuningNotice: adaptiveNotice,
             };
+            if (quickActionCacheKey) {
+              writeQuickActionCache(quickActionCacheKey, out);
+            }
+            return out;
           }
           lastError = `Model ${model} trả về phản hồi rỗng.`;
         } catch {
@@ -914,6 +1223,14 @@ export async function sendByokChat(params: {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (cfg.apiKey.trim()) headers.Authorization = `Bearer ${cfg.apiKey.trim()}`;
 
+  let lastCustomUserIdx = -1;
+  for (let idx = windowMsgs.length - 1; idx >= 0; idx--) {
+    if (windowMsgs[idx].role === 'user') {
+      lastCustomUserIdx = idx;
+      break;
+    }
+  }
+
   const result = await fetchWithTimeout(
     fetchFn,
     cfg.customBaseUrl.trim(),
@@ -924,10 +1241,21 @@ export async function sendByokChat(params: {
         model: cfg.customModel.trim() || 'qwen2.5:7b',
         messages: [
           { role: 'system', content: systemPrompt },
-          ...windowMsgs.map((m) => ({ role: m.role, content: m.content })),
+          ...windowMsgs.map((m, idx) => {
+            if (image && idx === lastCustomUserIdx) {
+              return {
+                role: m.role,
+                content: [
+                  { type: 'text', text: m.content },
+                  { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.base64}` } },
+                ],
+              };
+            }
+            return { role: m.role, content: m.content };
+          }),
         ],
         temperature: mode === 'strict_user_only' ? 0.15 : 0.4,
-        max_tokens: 700,
+        max_tokens: maxOutputTokens,
       }),
     },
     timeoutMs,
@@ -959,7 +1287,28 @@ export async function sendByokChat(params: {
     if (!text) {
       return { ok: false, reply: '', mode: 'custom', error: 'Endpoint tùy chỉnh trả về nội dung rỗng.' };
     }
-    return { ok: true, reply: text, mode: 'custom', modelUsed: cfg.customModel.trim(), generatedRecallCards: offlineCards };
+    const confidence = evaluateResponseConfidence({
+      groundingMode: mode,
+      reply: text,
+      topRetrievalScore: groundedCtx?.topRetrievalScore ?? 0,
+      retrievedChunkCount: groundedCtx?.userChunks.length ?? 0,
+      sourceCitations,
+      pastSimilarErrorCount,
+      isStrictNotFound: text.trim() === STRICT_NOT_FOUND_MESSAGE,
+    });
+    const out: ByokReplyResult = {
+      ok: true,
+      reply: text,
+      mode: 'custom',
+      modelUsed: cfg.customModel.trim(),
+      generatedRecallCards: offlineCards,
+      confidence,
+      adaptiveTuningNotice: adaptiveNotice,
+    };
+    if (quickActionCacheKey) {
+      writeQuickActionCache(quickActionCacheKey, out);
+    }
+    return out;
   } catch {
     return { ok: false, reply: '', mode: 'custom', error: 'Phản hồi endpoint tùy chỉnh không phải JSON hợp lệ.' };
   }
@@ -978,7 +1327,147 @@ export function makeChatMessage(
     | 'webSources'
     | 'hasExternalAiSupplement'
     | 'webSearchFallbackNotice'
+    | 'cached'
+    | 'imagePreviewUrl'
+    | 'confidence'
+    | 'adaptiveTuningNotice'
+    | 'queryForFeedback'
   >,
 ): ChatMessage {
   return { id: uid(role === 'user' ? 'cu' : 'ca'), role, content, at: new Date().toISOString(), ...extra };
+}
+
+/**
+ * 1-click BYOK Vision OCR: extracts text & Math/Physics/Chemistry formulas into clean Markdown + $LaTeX$.
+ * Uses the user's own API key (never solves the problem).
+ */
+export async function extractTextFromImageByok(params: {
+  cfg: ByokConfig;
+  image: ChatImageAttachment;
+  fetchFn?: typeof fetch;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}): Promise<{ ok: boolean; text: string; modelUsed?: string; error?: string }> {
+  const { cfg, image, fetchFn = fetch, signal, timeoutMs = CHAT_REQUEST_TIMEOUT_MS } = params;
+  if (!isByokActive(cfg)) {
+    return {
+      ok: false,
+      text: '',
+      error: 'Bạn cần gắn API Key cá nhân (BYOK) trong Trợ lý Socratic (biểu tượng bánh răng) để đọc chữ & công thức từ ảnh.',
+    };
+  }
+
+  const ocrInstruction =
+    'Hãy trích xuất toàn bộ chữ và công thức Toán/Lí/Hóa trong ảnh thành văn bản Markdown sạch. ' +
+    'Dùng $...$ cho công thức nội dòng và $$...$$ cho công thức đứng riêng. ' +
+    'KHÔNG giải bài, KHÔNG thêm lời bình thừa; chỉ trả về nội dung trích xuất chính xác.';
+
+  if (cfg.provider === 'gemini') {
+    const key = cfg.apiKey.trim();
+    const chain = buildGeminiFallbackChain(cfg.geminiModel);
+    let lastError = '';
+
+    for (let i = 0; i < chain.length; i++) {
+      const model = chain[i];
+      if (i > 0) {
+        const okToContinue = await asyncDelayAbortable(300, signal);
+        if (!okToContinue) return { ok: false, text: '', error: 'Đã hủy trích xuất ảnh.' };
+      }
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+      const result = await fetchWithTimeout(
+        fetchFn,
+        url,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            generationConfig: { temperature: 0.1, maxOutputTokens: QUICK_ACTION_MAX_OUTPUT_TOKENS },
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: ocrInstruction },
+                  { inlineData: { mimeType: image.mimeType, data: image.base64 } },
+                ],
+              },
+            ],
+          }),
+        },
+        timeoutMs,
+        signal,
+      );
+
+      if (result.aborted) return { ok: false, text: '', error: 'Đã hủy trích xuất ảnh.' };
+      if (result.timedOut) {
+        lastError = `Hết thời gian chờ (15s) khi đọc ảnh bằng ${model}.`;
+        continue;
+      }
+      if (!result.response) {
+        return {
+          ok: false,
+          text: '',
+          error: `Lỗi mạng hoặc CORS khi gọi Gemini: ${result.error instanceof Error ? result.error.message : 'Không rõ'}.`,
+        };
+      }
+
+      const res = result.response;
+      if (res.ok) {
+        try {
+          const data = await res.json();
+          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+          if (text) return { ok: true, text, modelUsed: model };
+          lastError = 'Không đọc được chữ rõ ràng từ ảnh. Hãy chụp nét và sáng hơn.';
+        } catch {
+          lastError = 'Phản hồi từ Gemini không đúng định dạng JSON.';
+        }
+        continue;
+      }
+
+      lastError = formatHttpErrorVi(res.status);
+      if (res.status === 401 || res.status === 403) return { ok: false, text: '', error: lastError };
+      if (!isRetryableStatus(res.status)) return { ok: false, text: '', error: lastError };
+    }
+    return { ok: false, text: '', error: lastError || 'Không thể trích xuất nội dung từ ảnh.' };
+  }
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (cfg.apiKey.trim()) headers.Authorization = `Bearer ${cfg.apiKey.trim()}`;
+  const result = await fetchWithTimeout(
+    fetchFn,
+    cfg.customBaseUrl.trim(),
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: cfg.customModel.trim() || 'qwen2.5:7b',
+        temperature: 0.1,
+        max_tokens: QUICK_ACTION_MAX_OUTPUT_TOKENS,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: ocrInstruction },
+              { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.base64}` } },
+            ],
+          },
+        ],
+      }),
+    },
+    timeoutMs,
+    signal,
+  );
+  if (result.aborted) return { ok: false, text: '', error: 'Đã hủy trích xuất ảnh.' };
+  if (result.timedOut) return { ok: false, text: '', error: 'Hết thời gian chờ (15s) khi đọc ảnh.' };
+  if (!result.response) {
+    return { ok: false, text: '', error: `Lỗi kết nối endpoint tùy chỉnh: ${result.error instanceof Error ? result.error.message : 'Không rõ'}.` };
+  }
+  if (!result.response.ok) return { ok: false, text: '', error: formatHttpErrorVi(result.response.status) };
+  try {
+    const data = await result.response.json();
+    const text = data?.choices?.[0]?.message?.content?.trim();
+    if (!text) return { ok: false, text: '', error: 'Endpoint tùy chỉnh không trả về văn bản từ ảnh.' };
+    return { ok: true, text, modelUsed: cfg.customModel.trim() };
+  } catch {
+    return { ok: false, text: '', error: 'Phản hồi endpoint tùy chỉnh không phải JSON hợp lệ.' };
+  }
 }

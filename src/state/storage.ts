@@ -5,6 +5,45 @@ import { migrateV1ToV2 } from './migrate';
 
 export const STORAGE_KEY = 'mindos.v2';
 export const LEGACY_STORAGE_KEY = 'mindos.v1';
+export const LAST_BACKUP_STORAGE_KEY = 'mindos_last_backup_at_v1';
+const MS_PER_DAY = 86_400_000;
+
+export function getLastBackupAt(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_BACKUP_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function recordLastBackupAt(iso: string = new Date().toISOString()): string {
+  try {
+    window.localStorage.setItem(LAST_BACKUP_STORAGE_KEY, iso);
+  } catch {
+    // ignore private mode / quota errors
+  }
+  return iso;
+}
+
+export function shouldShowBackupNudge(params: {
+  state: MindState;
+  customSourceCount: number;
+  lastBackupAt: string | null;
+  now?: Date;
+}): boolean {
+  const { state, customSourceCount, lastBackupAt, now = new Date() } = params;
+  const dc = state.data_collections;
+  const activeSessions =
+    dc.focus_sessions.length + dc.practice_history.length + dc.seinfeld_streak_dates.length;
+  const hasActiveData = activeSessions >= 3 || customSourceCount >= 1;
+  if (!hasActiveData) return false;
+
+  const refIso = lastBackupAt || state.meta.created_at;
+  if (!refIso) return false;
+  const refTime = new Date(refIso).getTime();
+  if (!Number.isFinite(refTime)) return false;
+  return now.getTime() - refTime >= 7 * MS_PER_DAY;
+}
 
 let pendingTimer: number | null = null;
 let pendingState: MindState | null = null;
@@ -28,6 +67,7 @@ export function compactStateForStorage(state: MindState): MindState {
       sticky_monkey_inbox: dc.sticky_monkey_inbox,
       seinfeld_streak_dates: dc.seinfeld_streak_dates,
       holdout_test_history: dc.holdout_test_history.slice(0, 30),
+      mock_exam_history: (dc.mock_exam_history ?? []).slice(0, 30),
       content_reports: dc.content_reports,
       practice_history: dc.practice_history.slice(0, 200),
       focus_sessions: dc.focus_sessions.slice(0, 100),

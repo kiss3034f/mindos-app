@@ -10,10 +10,12 @@ import { Tab2Focus, type TimerMode } from '../tabs/Tab2Focus';
 import { Tab3Practice } from '../tabs/Tab3Practice';
 import { Tab4Memory, type MemTool } from '../tabs/Tab4Memory';
 import { CustomSourceStudio } from './CustomSourceStudio';
+import { MiniMockExam } from '../components/MiniMockExam';
 
 const SUB_TABS: { id: StudySubTab; label: string; minLevel: MasteryLevel }[] = [
   { id: 'focus', label: 'Tập trung (Timer)', minLevel: 1 },
   { id: 'practice', label: 'Luyện đề 4 bước', minLevel: 2 },
+  { id: 'mock', label: 'Kiểm tra áp lực thật', minLevel: 1 },
   { id: 'memory', label: 'Ghi nhớ & Ôn tập', minLevel: 1 },
   { id: 'sources', label: 'Kho Nguồn cá nhân', minLevel: 2 },
 ];
@@ -43,6 +45,7 @@ export function SpaceStudy({
   onUpdateState,
   onReportError,
   onActiveQuestionChange,
+  onExamActiveChange,
   onEnablePreviewAll,
   onNotify,
 }: {
@@ -76,6 +79,7 @@ export function SpaceStudy({
   onUpdateState: (updater: (prev: MindState) => MindState, immediate?: boolean) => void;
   onReportError: (r: ContentReport) => void;
   onActiveQuestionChange: (ctx: ActiveQuestionContext | null) => void;
+  onExamActiveChange?: (active: boolean) => void;
   onEnablePreviewAll: () => void;
   onNotify?: (msg: string, tone?: 'ok' | 'info' | 'warn') => void;
 }) {
@@ -186,6 +190,15 @@ export function SpaceStudy({
           onOpenSources={() => onChangeSubTab('sources')}
           onEnablePreviewAll={onEnablePreviewAll}
           embedded
+        />
+      )}
+
+      {activeSubTab === 'mock' && (
+        <MiniMockExam
+          state={state}
+          onUpdateState={onUpdateState}
+          onExamActiveChange={onExamActiveChange}
+          onNotify={onNotify}
         />
       )}
 

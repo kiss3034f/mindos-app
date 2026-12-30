@@ -11,6 +11,8 @@ import evalModelCard from '../data/eval_model_card.json';
 import type { BankStats } from '../components/DataSettingsModal';
 import { Accordion, SegmentedTabs } from '../components/Common';
 import { Tab5Errors } from '../tabs/Tab5Errors';
+import { TransparencyBlogPanel } from '../components/TransparencyBlogPanel';
+import { AiLearningPanel } from '../components/AiLearningPanel';
 import { IconFlame, IconShield } from '../components/Icons';
 
 const PROGRESS_TABS: readonly { id: ProgressSubTab; label: string }[] = [
@@ -19,6 +21,8 @@ const PROGRESS_TABS: readonly { id: ProgressSubTab; label: string }[] = [
   { id: 'holdout', label: 'Holdout 20%' },
   { id: 'streak', label: 'Chuỗi Seinfeld 30 ngày' },
   { id: 'modelcard', label: 'Minh bạch & Model Card' },
+  { id: 'transparency', label: 'Nhật kí Minh bạch' },
+  { id: 'ai_memory', label: 'AI học từ bạn' },
 ];
 
 const EDTECH_CRITERIA: { n: number; title: string; detail: string }[] = [
@@ -142,6 +146,13 @@ export function SpaceProgress({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigate({ space: 'study', studySubTab: 'mock' })}
+              className="btn-primary text-xs min-h-[36px]"
+            >
+              Kiểm tra áp lực thật
+            </button>
             <button type="button" onClick={onRunWeeklyReview} className="btn-secondary text-xs min-h-[36px]">
               Cập nhật đánh giá tuần (7 ngày)
             </button>
@@ -477,11 +488,20 @@ export function SpaceProgress({
                   </p>
                 </div>
               </div>
-              {evalModelCard.generated_at && (
-                <span className="px-2.5 py-1 rounded-full bg-brand-soft text-brand text-xs font-semibold">
-                  {evalModelCard.mode === 'live' ? 'Live API' : 'Offline dryrun'} · {evalModelCard.total} câu ({evalModelCard.dev_total}/{evalModelCard.holdout_total})
-                </span>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {evalModelCard.generated_at && (
+                  <span className="px-2.5 py-1 rounded-full bg-brand-soft text-brand text-xs font-semibold">
+                    {evalModelCard.mode === 'live' ? 'Live API' : 'Offline dryrun'} · {evalModelCard.total} câu ({evalModelCard.dev_total}/{evalModelCard.holdout_total})
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onChangeSubTab('transparency')}
+                  className="text-xs font-semibold text-brand underline cursor-pointer"
+                >
+                  Xem Nhật kí Minh bạch &amp; Lỗi đã sửa →
+                </button>
+              </div>
             </div>
 
             {evalModelCard.generated_at && (
@@ -567,6 +587,16 @@ export function SpaceProgress({
             </div>
           </div>
         </section>
+      )}
+
+      {/* 6. AI TRANSPARENCY AUDIT BLOG */}
+      {activeSubTab === 'transparency' && (
+        <TransparencyBlogPanel onOpenModelCard={() => onChangeSubTab('modelcard')} />
+      )}
+
+      {/* 7. ADAPTIVE AI LEARNING MEMORY */}
+      {activeSubTab === 'ai_memory' && (
+        <AiLearningPanel onNotify={onNotify} />
       )}
     </div>
   );

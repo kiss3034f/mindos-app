@@ -15,7 +15,16 @@ import {
   toCustomSourceMeta,
 } from './services/sourceStore';
 import type { GeneratedRecallCard, SourceStudyAction, StoredCustomSource } from './services/sourceRetrieval';
-import { clearState, flushPendingSave, loadState, parseImportedState, saveState, saveStateDebounced } from './state/storage';
+import {
+  clearState,
+  exportStateJson,
+  flushPendingSave,
+  loadState,
+  parseImportedState,
+  recordLastBackupAt,
+  saveState,
+  saveStateDebounced,
+} from './state/storage';
 import { buildDemoState, type DemoPresetId } from './data/demoProfiles';
 import type { ContentReport, GroundingMode, MindState } from './state/schema';
 import { buildPlaybook } from './engine/rules';
@@ -103,6 +112,7 @@ export function App() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeQuestion, setActiveQuestion] = useState<ActiveQuestionContext | null>(null);
+  const [examActive, setExamActive] = useState(false);
   const [customSources, setCustomSources] = useState<StoredCustomSource[]>([]);
   const [externalActionRequest, setExternalActionRequest] = useState<{ action: SourceStudyAction; nonce: number } | null>(null);
   const [toast, setToast] = useState<ToastState>(null);
@@ -111,6 +121,19 @@ export function App() {
 
   const notify = (message: string, tone: 'ok' | 'info' | 'warn' = 'ok') => {
     setToast({ message, tone });
+  };
+
+  const handleQuickBackup = () => {
+    const json = exportStateJson(state);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mindos-profile-${todayISO()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    recordLastBackupAt();
+    notify('Đã tải bản sao lưu hồ sơ (.json) — API Key không nằm trong tệp.', 'ok');
   };
 
   // Load & migrate Custom Sources from IndexedDB (mindos_custom_sources_db) on startup
@@ -693,8 +716,10 @@ export function App() {
           {activeSpace === 'today' && (
             <SpaceToday
               state={state}
+              customSourceCount={customSources.length}
               onUpdateState={updateState}
               onNavigate={navigateTo}
+              onQuickBackup={handleQuickBackup}
               onNotify={notify}
             />
           )}
@@ -727,6 +752,7 @@ export function App() {
               onUpdateState={updateState}
               onReportError={handleReportError}
               onActiveQuestionChange={setActiveQuestion}
+              onExamActiveChange={setExamActive}
               onEnablePreviewAll={() => {
                 updateState((prev) => ({
                   ...prev,
@@ -855,6 +881,7 @@ export function App() {
         groundingMode={groundingMode}
         includeMindosKb={includeMindosKb}
         externalActionRequest={externalActionRequest}
+        lockedForExam={examActive}
         onChangeGroundingMode={(mode) =>
           updateState((prev) => ({ ...prev, settings: { ...prev.settings, grounding_mode: mode } }), true)
         }
@@ -863,6 +890,7 @@ export function App() {
           updateState((prev) => ({ ...prev, settings: { ...prev.settings, include_mindos_kb: enabled } }), true)
         }
         onOpenSourceStudio={() => navigateTo({ space: 'study', studySubTab: 'sources' })}
+        onOpenAiLearningPanel={() => navigateTo({ space: 'progress', progressSubTab: 'ai_memory' })}
         onSaveRecallCards={handleSaveRecallCards}
       />
     </div>

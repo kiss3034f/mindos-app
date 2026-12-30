@@ -6,10 +6,14 @@ import type {
   StoredCustomSource,
 } from '../services/sourceRetrieval';
 import { computeSourcesStorageStats } from '../services/sourceStore';
+import { extractTextFromImageByok, isByokActive, loadByokConfig } from '../services/byokChatService';
+import { compressImageFile, extractImageFromClipboard, type CompressedImage } from '../services/imageUtils';
+import { MathText } from '../components/MathText';
 import {
   IconBook,
   IconEye,
   IconFolder,
+  IconImage,
   IconPlus,
   IconSparkles,
   IconTrash,
@@ -86,6 +90,60 @@ export function CustomSourceStudio({
   const [saving, setSaving] = useState(false);
   const [filterSubj, setFilterSubj] = useState<string>('all');
   const [previewSrc, setPreviewSrc] = useState<StoredCustomSource | null>(null);
+  const [srcImage, setSrcImage] = useState<CompressedImage | null>(null);
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [ocrNote, setOcrNote] = useState('');
+
+  const handleSourceImageFile = async (file: File | Blob) => {
+    setFileErr('');
+    setOcrNote('');
+    try {
+      const compressed = await compressImageFile(file);
+      setSrcImage(compressed);
+    } catch (err) {
+      setFileErr(err instanceof Error ? err.message : 'Không xử lý được ảnh.');
+    }
+  };
+
+  const handleSourceImageInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) void handleSourceImageFile(file);
+    e.target.value = '';
+  };
+
+  const handleSourcePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const imgFile = extractImageFromClipboard(e);
+    if (imgFile) {
+      e.preventDefault();
+      void handleSourceImageFile(imgFile);
+    }
+  };
+
+  const handleExtractSourceImage = async () => {
+    if (!srcImage || ocrLoading) return;
+    setFileErr('');
+    setOcrNote('');
+    const cfg = loadByokConfig();
+    if (!isByokActive(cfg)) {
+      setFileErr('Hãy gắn API Key cá nhân (BYOK) trong Trợ lý Socratic (biểu tượng bánh răng) để trích xuất chữ & công thức từ ảnh.');
+      return;
+    }
+    setOcrLoading(true);
+    try {
+      const res = await extractTextFromImageByok({ cfg, image: srcImage });
+      if (res.ok && res.text) {
+        setContent((prev) => (prev.trim() ? `${prev.trim()}\n\n${res.text}` : res.text));
+        if (!title.trim() && srcImage.fileName) {
+          setTitle(srcImage.fileName.replace(/\.(png|jpe?g|webp|gif)$/i, ''));
+        }
+        setOcrNote('Đã trích xuất chữ & công thức ($LaTeX$) từ ảnh — sẵn sàng lưu vào IndexedDB.');
+      } else {
+        setFileErr(res.error || 'Không thể đọc nội dung từ ảnh.');
+      }
+    } finally {
+      setOcrLoading(false);
+    }
+  };
 
   const storageStats = useMemo(() => computeSourcesStorageStats(sources), [sources]);
   const usedSubjects = useMemo(() => Array.from(new Set(sources.map((s) => s.subjectTag))), [sources]);
@@ -254,15 +312,22 @@ export function CustomSourceStudio({
             <IconPlus className="w-4 h-4 text-brand" />
             Thêm nguồn học mới (dán văn bản hoặc tải tệp)
           </h3>
-          <label className="btn-secondary text-xs min-h-[34px] px-3 py-1 cursor-pointer">
-            Tải tệp .txt / .md / .csv / .json
-            <input
-              type="file"
-              accept=".txt,.md,.csv,.json,.pdf,text/plain,text/markdown,text/csv,application/json"
-              onChange={handleLoadFile}
-              className="sr-only"
-            />
-          </label>
+          <div className="flex flex-wrap gap-2">
+            <label className="btn-secondary text-xs min-h-[34px] px-3 py-1 cursor-pointer">
+              <IconImage className="w-3.5 h-3.5 text-brand" />
+              Tải ảnh đề / vở ghi
+              <input type="file" accept="image/*" onChange={handleSourceImageInput} className="sr-only" />
+            </label>
+            <label className="btn-secondary text-xs min-h-[34px] px-3 py-1 cursor-pointer">
+              Tải tệp .txt / .md / .csv / .json
+              <input
+                type="file"
+                accept=".txt,.md,.csv,.json,.pdf,text/plain,text/markdown,text/csv,application/json"
+                onChange={handleLoadFile}
+                className="sr-only"
+              />
+            </label>
+          </div>
         </div>
 
         <div className="grid sm:grid-cols-3 gap-3">
@@ -315,10 +380,39 @@ export function CustomSourceStudio({
             rows={5}
             value={content}
             onChange={(e) => setContent(e.target.value)}
-            placeholder="Dán nội dung bài học, công thức, ghi chú Markdown hoặc đề bài bạn muốn dùng làm nguồn đối chiếu..."
+            onPaste={handleSourcePaste}
+            placeholder="Dán nội dung bài học, công thức, ghi chú Markdown hoặc Ctrl+V dán ảnh vở ghi / đề bài..."
             className="input text-xs"
             required
           />
+          {srcImage && (
+            <div className="mt-2 rounded-xl border border-rule bg-subtle p-3 flex flex-wrap items-center gap-3">
+              <img src={srcImage.dataUrl} alt="Ảnh vở ghi đã nén" className="w-20 h-16 object-cover rounded-lg border border-rule" />
+              <div className="flex-1 min-w-[160px] space-y-1 text-xs">
+                <div className="font-semibold text-heading">Ảnh đã nén: {srcImage.width}×{srcImage.height}px · ~{srcImage.sizeKB} KB</div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={ocrLoading}
+                    onClick={() => void handleExtractSourceImage()}
+                    className="btn-primary text-xs min-h-[32px] px-3 py-1"
+                  >
+                    <IconSparkles className="w-3.5 h-3.5" />
+                    {ocrLoading ? 'Đang trích xuất...' : 'Trích xuất chữ & công thức từ ảnh'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setSrcImage(null); setOcrNote(''); }}
+                    className="btn-ghost text-xs min-h-[32px] px-2 py-1"
+                  >
+                    <IconX className="w-3.5 h-3.5" />
+                    Bỏ ảnh
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          {ocrNote && <p className="text-[11px] text-ok font-semibold mt-1">{ocrNote}</p>}
           {fileName && <p className="text-[11px] text-ok font-semibold mt-1">Đã nạp tệp cục bộ: {fileName}</p>}
           {fileErr && <p className="text-xs font-semibold text-warn mt-1">{fileErr}</p>}
         </div>
@@ -428,7 +522,7 @@ export function CustomSourceStudio({
                   </div>
                 </div>
 
-                <p className="text-xs text-body whitespace-pre-line line-clamp-3 flex-1">{src.rawText}</p>
+                <p className="text-xs text-body whitespace-pre-line line-clamp-3 flex-1"><MathText text={src.rawText} /></p>
 
                 <div className="flex flex-wrap gap-1.5 pt-2 border-t border-rule">
                   <button
@@ -485,7 +579,7 @@ export function CustomSourceStudio({
                     <span>[Nguồn: {previewSrc.title} • Đoạn #{c.chunkIndex}]</span>
                     <span className="text-muted font-normal tabular-nums">{c.wordCount} từ</span>
                   </div>
-                  <p className="whitespace-pre-line text-heading leading-relaxed">{c.text}</p>
+                  <p className="whitespace-pre-line text-heading leading-relaxed"><MathText text={c.text} /></p>
                 </div>
               ))}
             </div>

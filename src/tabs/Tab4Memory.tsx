@@ -5,6 +5,7 @@ import { createCard, dueCards, formatDueLocal, nextCheckpointLabel, reviewCard }
 import { normalizeKey, upsertByKey } from '../engine/validate';
 import { todayISO, uid } from '../engine/time';
 import { Accordion, Pagination, SegmentedTabs } from '../components/Common';
+import { MathText } from '../components/MathText';
 import type { MasteryLevel } from '../engine/progression';
 import { IconCheck, IconChevronDown, IconPause, IconPlay, IconReset, IconSparkles } from '../components/Icons';
 
@@ -463,7 +464,7 @@ export function Tab4Memory({
                 </span>
               </div>
               <div className="text-lg font-bold text-heading whitespace-pre-line leading-relaxed py-2">
-                {due[0].front}
+                <MathText text={due[0].front} />
               </div>
               {!revealBack ? (
                 <button type="button" onClick={() => setRevealBack(true)} className="btn-primary w-full sm:w-auto">
@@ -472,7 +473,7 @@ export function Tab4Memory({
               ) : (
                 <div className="space-y-4 border-t border-rule pt-4">
                   <div className="text-sm whitespace-pre-line bg-subtle p-4 rounded-xl border-l-4 border-l-brand text-heading leading-relaxed">
-                    {due[0].back}
+                    <MathText text={due[0].back} />
                   </div>
                   <div className="flex flex-wrap gap-2.5">
                     <button type="button" onClick={() => gradeCurrentCard(true)} className="btn bg-ok text-white border-transparent hover:opacity-90">
@@ -511,11 +512,11 @@ export function Tab4Memory({
                       <span>Chế độ ôn trước hạn (không đổi lịch Ebbinghaus)</span>
                       <button type="button" onClick={() => setPracticeAheadIdx(null)} className="underline hover:text-heading cursor-pointer">Đóng</button>
                     </div>
-                    <div className="text-base font-bold text-heading whitespace-pre-line">{c.front}</div>
+                    <div className="text-base font-bold text-heading whitespace-pre-line"><MathText text={c.front} /></div>
                     {!revealBack ? (
                       <button type="button" onClick={() => setRevealBack(true)} className="btn-primary text-xs">Lật xem đáp án</button>
                     ) : (
-                      <div className="text-sm whitespace-pre-line bg-subtle p-3.5 rounded-xl border-l-4 border-l-brand text-heading">{c.back}</div>
+                      <div className="text-sm whitespace-pre-line bg-subtle p-3.5 rounded-xl border-l-4 border-l-brand text-heading"><MathText text={c.back} /></div>
                     )}
                   </div>
                 );
@@ -569,7 +570,7 @@ export function Tab4Memory({
                   <div className="divide-y divide-rule text-xs">
                     {srsSlice.items.map((c) => (
                       <div key={c.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-medium text-heading">{c.front.slice(0, 90)}</span>
+                        <span className="font-medium text-heading"><MathText text={c.front.slice(0, 90)} /></span>
                         <div className="flex items-center gap-2 text-muted shrink-0">
                           <span className="tag">{nextCheckpointLabel(c)}</span>
                           <span>{c.due_at ? `Hạn: ${formatDueLocal(c.due_at)}` : 'Hoàn tất'}</span>

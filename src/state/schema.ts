@@ -153,6 +153,20 @@ export interface CustomSourceItem {
   created_at: string;
 }
 
+export interface MockExamRun {
+  id: string;
+  taken_at: string;
+  subjects: string[];
+  question_count: number;
+  duration_min: number;
+  elapsed_sec: number;
+  predicted_score10: number;
+  actual_score10: number;
+  calibration_gap: number;
+  correct_count: number;
+  wrong_question_ids: string[];
+}
+
 export interface CustomSourceMeta {
   id: string;
   title: string;
@@ -264,6 +278,7 @@ export interface MindState {
     sticky_monkey_inbox: Sticky[];
     seinfeld_streak_dates: string[];
     holdout_test_history: HoldoutRun[];
+    mock_exam_history?: MockExamRun[];
     content_reports: ContentReport[];
     practice_history: PracticeAttempt[];
     focus_sessions: FocusSession[];
@@ -309,7 +324,7 @@ export function defaultState(now: Date = new Date()): MindState {
     },
     data_collections: {
       error_log_20_80: [], spaced_repetition_queue: [], two_column_notes: [], mnemonics_cards: [], sticky_monkey_inbox: [],
-      seinfeld_streak_dates: [], holdout_test_history: [], content_reports: [], practice_history: [], focus_sessions: [],
+      seinfeld_streak_dates: [], holdout_test_history: [], mock_exam_history: [], content_reports: [], practice_history: [], focus_sessions: [],
       weekly_reviews: [], kumon_goals: [], checklists: {}, bias_scan: {}, screen_time_log: [], skill_debt: [],
       pareto_wizard: {}, jewish_lab: {}, visualization_log: [],
       visualization_gain: '', visualization_loss: '', detox_journal: [], custom_sources: [], custom_source_meta: [],

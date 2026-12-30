@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   buildGroundedContext,
   chunkDocument,
+  MAX_RAG_CHUNK_WORDS,
+  MAX_RAG_USER_CHUNKS,
   retrieveTopChunks,
   runOfflineSourceStudyAction,
   STRICT_NOT_FOUND_MESSAGE,
@@ -143,5 +145,73 @@ describe('sourceRetrieval chunking & BM25', () => {
     const res = runOfflineSourceStudyAction('active_recall_3', [src]);
     expect(res.recallCards?.length).toBeGreaterThanOrEqual(1);
     expect(res.recallCards?.[0].citation).toContain('[Nguồn: Định luật Ohm • Đoạn #1]');
+  });
+
+  it('caps injected user chunks to max 3 and truncates oversized chunks to ~280 words', () => {
+    const oversizedText = Array.from({ length: 420 }, (_, i) => `daodong${i % 5 === 0 ? 'dieuhoa' : i}`).join(' ');
+    const matchingSources: StoredCustomSource[] = [1, 2, 3, 4, 5].map((n) => ({
+      id: `s${n}`,
+      title: `Con lắc tài liệu ${n}`,
+      subjectTag: 'Vật lí',
+      kind: 'note',
+      rawText: `con lắc đơn ${oversizedText}`,
+      wordCount: 423,
+      chunks: [
+        {
+          id: `s${n}_c1`,
+          sourceId: `s${n}`,
+          sourceTitle: `Con lắc tài liệu ${n}`,
+          subjectTag: 'Vật lí',
+          chunkIndex: 1,
+          text: `con lắc đơn ${oversizedText}`,
+          wordCount: 423,
+        },
+      ],
+      enabled: true,
+      createdAt: new Date().toISOString(),
+    }));
+    const distractors: StoredCustomSource[] = [6, 7, 8, 9, 10].map((n) =>
+      makeSource({
+        id: `d${n}`,
+        title: `Hóa hữu cơ ${n}`,
+        subjectTag: 'Hóa học',
+        rawText: 'Este phản ứng thủy phân trong môi trường kiềm gọi là phản ứng xà phòng hóa.',
+      }),
+    );
+
+    const ctx = buildGroundedContext({
+      query: 'con lắc đơn daodongdieuhoa',
+      mode: 'strict_user_only',
+      sources: [...matchingSources, ...distractors],
+      includeMindosKb: false,
+      topK: 10,
+    });
+    expect(ctx.userChunks).toHaveLength(MAX_RAG_USER_CHUNKS);
+    const bodyWithoutTags = ctx.formattedPromptBlock
+      .replace(/<\/?USER_SOURCES>/g, '')
+      .split(/\[Nguồn:[^\]]+\]\n/)
+      .filter((part) => part.trim().length > 0);
+    expect(bodyWithoutTags).toHaveLength(MAX_RAG_USER_CHUNKS);
+    for (const part of bodyWithoutTags) {
+      expect(part.trim().split(/\s+/).length).toBeLessThanOrEqual(MAX_RAG_CHUNK_WORDS);
+    }
+  });
+
+  it('never injects user or MindOS chunks in open_verify mode ("AI ngoài tự do")', () => {
+    const src = makeSource({
+      id: 's1',
+      title: 'Con lắc đơn',
+      rawText: 'Chu kỳ dao động điều hòa con lắc đơn T = 2pi căn(l/g).',
+    });
+    const ctx = buildGroundedContext({
+      query: 'chu kỳ con lắc đơn Ebbinghaus',
+      mode: 'open_verify',
+      sources: [src],
+      includeMindosKb: true,
+      fallbackToLeadChunks: true,
+    });
+    expect(ctx.userChunks).toEqual([]);
+    expect(ctx.mindosChunks).toEqual([]);
+    expect(ctx.formattedPromptBlock).toBe('');
   });
 });

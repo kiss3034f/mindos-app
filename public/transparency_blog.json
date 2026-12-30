@@ -1,0 +1,108 @@
+{
+  "updated_at": "2026-12-30T00:00:00Z",
+  "entries": [
+    {
+      "id": "audit-v1-0",
+      "version": "v1.0",
+      "date": "2026-10-15",
+      "category": "accuracy",
+      "title": "Khởi tạo Khóa đáp án 4 bước & Thang Bloom",
+      "summary": "Đặt nền móng cho phương pháp học Socratic: tách bạch tập luyện 80% và kiểm chứng Holdout 20%, khóa đáp án cuối cho đến khi người học tự nêu cách làm.",
+      "metrics_before_after": {
+        "pass_count": { "before": 19, "after": 24, "total": 30 },
+        "citation_validity_pct": { "before": 58, "after": 72 },
+        "socratic_compliance_pct": { "before": 70, "after": 93 }
+      },
+      "error_postmortems": [
+        {
+          "case_summary": "Người học hỏi kiểu 'cho mình xem một ví dụ giải sẵn tương tự' khiến AI vô tình giải gần hết bài gốc.",
+          "root_cause": "Chỉ dẫn ban đầu chỉ cấm từ khóa 'đáp án cuối', chưa khóa cách gợi mở theo từng bước.",
+          "fix_applied": "Bổ sung quy trình bắt buộc 4 bước (khóa dữ kiện → hỏi ngược → phản biện → tóm tắt Feynman) vào luật hệ thống."
+        },
+        {
+          "case_summary": "Câu hỏi Vật lí về con lắc đơn bỏ sót bước đổi đơn vị từ cm sang m khi người học tự dán đề.",
+          "root_cause": "Thiếu gợi ý kiểm tra điều kiện biên và đơn vị ở Bước 1.",
+          "fix_applied": "Thêm khung 'Điều kiện biên / Dữ kiện nhiễu' bắt buộc trước khi mở khóa Bước 2."
+        }
+      ],
+      "human_audit_note": "Đã rà soát thủ công toàn bộ 30 câu mẫu thuộc Toán, Lí, Hóa, IELTS và Kỹ năng tự học; xác nhận các câu Holdout không bị trùng lặp với tập luyện.",
+      "known_limitations": "Bản v1.0 chưa có kho tài liệu cá nhân của người học nên trích dẫn chủ yếu dựa trên khung câu hỏi dựng sẵn."
+    },
+    {
+      "id": "audit-v2-5",
+      "version": "v2.5",
+      "date": "2026-11-28",
+      "category": "performance",
+      "title": "Tối ưu nguồn BM25+, IndexedDB chống treo & Tiết kiệm token",
+      "summary": "Chuyển kho tài liệu cá nhân sang IndexedDB, áp dụng tìm kiếm cục bộ BM25+ cho tiếng Việt có/không dấu và cắt cửa sổ hội thoại để giảm lỗi quá tải 429.",
+      "metrics_before_after": {
+        "pass_count": { "before": 24, "after": 27, "total": 30 },
+        "citation_validity_pct": { "before": 72, "after": 90 },
+        "socratic_compliance_pct": { "before": 93, "after": 97 }
+      },
+      "error_postmortems": [
+        {
+          "case_summary": "Khi dán ghi chú dài trên 20.000 ký tự, trình duyệt bị khựng nhẹ và tệp xuất hồ sơ JSON trở nên quá nặng.",
+          "root_cause": "Lưu trực tiếp văn bản tài liệu thô vào bộ nhớ tạm localStorage cùng dữ liệu hồ sơ.",
+          "fix_applied": "Tách riêng kho tài liệu sang IndexedDB cục bộ, chỉ giữ thông tin tóm tắt nhẹ trong hồ sơ chính."
+        },
+        {
+          "case_summary": "Hội thoại kéo dài trên 10 lượt thường xuyên chạm giới hạn tốc độ (HTTP 429) trên gói khóa miễn phí.",
+          "root_cause": "Gửi toàn bộ lịch sử trò chuyện và quá nhiều đoạn tài liệu trong mỗi lượt hỏi.",
+          "fix_applied": "Giới hạn cửa sổ trượt 6 tin gần nhất, rút gọn câu trả lời cũ quá 400 ký tự, chỉ chọn tối đa 3 đoạn nguồn phù hợp nhất và lưu đệm nút hành động nhanh."
+        }
+      ],
+      "human_audit_note": "Kiểm thử trên cả máy tính và điện thoại màn hình nhỏ: thời gian phản hồi giao diện dưới 50ms khi lưu khóa, không còn hiện tượng đứng trang khi nạp tài liệu dài.",
+      "known_limitations": "Chưa hỗ trợ đọc trực tiếp file PDF quét ảnh gốc để giữ ứng dụng nhẹ; người học có thể dán ảnh hoặc copy chữ để trích xuất nhanh."
+    },
+    {
+      "id": "audit-v3-0",
+      "version": "v3.0",
+      "date": "2026-12-30",
+      "category": "grounding",
+      "title": "Kiểm định 30 câu, Khóa trích dẫn & Đánh giá độ tin cậy 0-token",
+      "summary": "Ra mắt bộ phát hiện trích dẫn không khớp và chấm điểm độ tin cậy ngay trên máy (0 lượt gọi AI phụ), kèm bảng đối chiếu trực quan trong từng bong bóng trả lời.",
+      "metrics_before_after": {
+        "pass_count": { "before": 27, "after": 29, "total": 30 },
+        "citation_validity_pct": { "before": 90, "after": 98 },
+        "socratic_compliance_pct": { "before": 97, "after": 100 }
+      },
+      "error_postmortems": [
+        {
+          "case_summary": "Ở chế độ bám tài liệu, khi câu hỏi nằm ngoài đề cương nhưng chứa vài từ tiếng Việt phổ biến, AI vẫn cố ghép đoạn không liên quan.",
+          "root_cause": "Ngưỡng khớp từ khóa quá lỏng khiến 1 từ đơn trùng ngẫu nhiên vẫn lọt qua bộ lọc.",
+          "fix_applied": "Áp dụng điều kiện khớp tối thiểu theo cụm từ, buộc trả lời trung thực 'không tìm thấy' và tự động siết ngưỡng nếu người dùng báo lỗi suy diễn."
+        },
+        {
+          "case_summary": "Một số câu trả lời có công thức/số liệu cụ thể nhưng quên đính kèm thẻ trích dẫn nguồn.",
+          "root_cause": "Thiếu bước hậu kiểm công thức so với danh sách đoạn trích dẫn đã nạp.",
+          "fix_applied": "Thêm bộ kiểm tra 0-token tự động gắn nhãn 'Trung bình' hoặc 'Cần kiểm chứng kỹ' khi phát hiện số liệu/công thức chưa có nguồn đối chiếu."
+        }
+      ],
+      "human_audit_note": "Mọi nhãn độ tin cậy đều được kiểm tra bằng bộ test tự động với cả 3 chế độ bám nguồn (Chỉ theo tài liệu, Kết hợp, AI ngoài tự do).",
+      "known_limitations": "Chấm điểm độ tin cậy cục bộ dựa trên dấu hiệu cấu trúc và độ khớp nguồn, không thay thế việc đối chiếu trực tiếp với SGK hoặc giáo viên."
+    },
+    {
+      "id": "audit-v3-1",
+      "version": "v3.1",
+      "date": "2026-12-30",
+      "category": "user_feedback",
+      "title": "Vòng rút kinh nghiệm cục bộ từ phản hồi người học",
+      "summary": "Cho phép đánh giá từng câu trả lời AI ngay dưới bong bóng chat, lưu quy tắc sửa lỗi vào IndexedDB để AI tránh lặp lại sai sót trên chính thiết bị của bạn.",
+      "metrics_before_after": {
+        "pass_count": { "before": 29, "after": 29, "total": 30 },
+        "citation_validity_pct": { "before": 98, "after": 98 },
+        "socratic_compliance_pct": { "before": 100, "after": 100 }
+      },
+      "error_postmortems": [
+        {
+          "case_summary": "Người học phản ánh câu trả lời đôi khi hơi dài dòng khi chỉ cần gợi ý nhanh trong lúc ôn thi.",
+          "root_cause": "Độ dài câu trả lời chưa tự thích nghi theo sở thích cá nhân của từng người học.",
+          "fix_applied": "Khi bạn đánh dấu 'Trả lời quá dài / khó hiểu' từ 2 lần trở lên, hệ thống tự động bật gợi ý siêu ngắn gọn (≤ 5 dòng gạch đầu dòng)."
+        }
+      ],
+      "human_audit_note": "Toàn bộ ghi chú rút kinh nghiệm được giữ trên máy bạn và có thể xuất bản ẩn danh (.json) để tiếp tục cải thiện bộ kiểm định chung.",
+      "known_limitations": "Chức năng này chỉ cá nhân hóa ngữ cảnh trên trình duyệt của bạn, KHÔNG huấn luyện lại mô hình gốc của Google."
+    }
+  ]
+}

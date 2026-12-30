@@ -5,9 +5,11 @@ import { METHODS, type Method, type NavTarget } from '../data/methods';
 import { computeNextPriorityAction, computeUserLevelProgress, type MasteryLevel } from '../engine/progression';
 import { dueCards } from '../engine/srs';
 import { addDaysISO, daysBetweenISO, todayISO } from '../engine/time';
+import { getLastBackupAt, shouldShowBackupNudge } from '../state/storage';
 import {
   IconArrowRight,
   IconCheck,
+  IconDownload,
   IconEdit,
   IconFocus,
   IconHeartPulse,
@@ -75,17 +77,34 @@ const INTENT_CARDS: {
 
 export function SpaceToday({
   state,
+  customSourceCount = 0,
   onUpdateState,
   onNavigate,
+  onQuickBackup,
   onNotify,
 }: {
   state: MindState;
+  customSourceCount?: number;
   onUpdateState: (updater: (prev: MindState) => MindState, immediate?: boolean) => void;
   onNavigate: (target: NavTarget) => void;
+  onQuickBackup?: () => void;
   onNotify?: (msg: string, tone?: 'ok' | 'info' | 'warn') => void;
 }) {
   const [editingDomino, setEditingDomino] = useState(false);
   const [dominoInput, setDominoInput] = useState(state.active_playbook.domino_goal);
+  const [backupDismissed, setBackupDismissed] = useState(false);
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(() => getLastBackupAt());
+
+  const showBackupNudge = useMemo(
+    () =>
+      !backupDismissed &&
+      shouldShowBackupNudge({
+        state,
+        customSourceCount,
+        lastBackupAt,
+      }),
+    [backupDismissed, state, customSourceCount, lastBackupAt],
+  );
 
   useEffect(() => {
     setDominoInput(state.active_playbook.domino_goal);
@@ -175,6 +194,40 @@ export function SpaceToday({
           </button>
         </div>
       </header>
+
+      {/* 7-DAY PERIODIC LOCAL BACKUP NUDGE */}
+      {showBackupNudge && onQuickBackup && (
+        <section
+          aria-label="Nhắc sao lưu dữ liệu"
+          className="rounded-2xl border border-warn/40 bg-warn-soft px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs no-print"
+        >
+          <p className="text-heading font-medium leading-relaxed flex-1 min-w-[220px]">
+            Dữ liệu học tập đang lưu trên trình duyệt này. Tải bản sao lưu (<code>.json</code>) để không mất chuỗi ngày học khi đổi máy nhé!
+          </p>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onQuickBackup();
+                setLastBackupAt(new Date().toISOString());
+                setBackupDismissed(true);
+              }}
+              className="btn-primary text-xs min-h-[34px] px-3 py-1"
+            >
+              <IconDownload className="w-3.5 h-3.5" />
+              Sao lưu ngay
+            </button>
+            <button
+              type="button"
+              aria-label="Ẩn nhắc sao lưu"
+              onClick={() => setBackupDismissed(true)}
+              className="w-8 h-8 rounded-lg text-muted hover:text-heading hover:bg-card flex items-center justify-center cursor-pointer"
+            >
+              <IconX className="w-4 h-4" />
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* 1-TIME DISMISSIBLE 30-SECOND MINI GUIDE */}
       {showQuickStart && (

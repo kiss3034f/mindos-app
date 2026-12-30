@@ -1,7 +1,7 @@
 // Privacy-First Data Controls, Accessibility Controls, Optional AI Key, and Benchmark Accuracy Modal.
 import React, { useEffect, useRef, useState } from 'react';
 import type { MindState } from '../state/schema';
-import { exportStateJson, parseImportedState } from '../state/storage';
+import { exportStateJson, parseImportedState, recordLastBackupAt } from '../state/storage';
 import { inferTrackFromSubjects } from '../engine/subjects';
 import { SubjectPicker } from './SubjectPicker';
 import evalModelCard from '../data/eval_model_card.json';
@@ -53,6 +53,7 @@ export function DataSettingsModal({
     a.download = `mindos-profile-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    recordLastBackupAt();
     setMsg('Đã xuất hồ sơ JSON (API Key cá nhân không nằm trong tệp xuất).');
     setErr('');
   };
@@ -207,7 +208,7 @@ export function DataSettingsModal({
                   onChange={(e) => onUpdateSettings({ ai_provider: e.target.value as 'gemini' | 'openai' })}
                   className="input text-xs"
                 >
-                  <option value="gemini">Google Gemini (gemini-2.5-flash)</option>
+                  <option value="gemini">Google Gemini (gemini-3.5-flash-lite)</option>
                   <option value="openai">OpenAI (gpt-4o-mini)</option>
                 </select>
               </div>

@@ -202,8 +202,8 @@ export function methodName(id: string): string {
 
 // ── 3-Level Progression & 4-Space Navigation Contracts ──────────────────────
 export type SpaceId = 'today' | 'study' | 'progress' | 'vault';
-export type StudySubTab = 'focus' | 'practice' | 'memory' | 'sources';
-export type ProgressSubTab = 'overview' | 'errors' | 'holdout' | 'streak' | 'modelcard';
+export type StudySubTab = 'focus' | 'practice' | 'memory' | 'sources' | 'mock';
+export type ProgressSubTab = 'overview' | 'errors' | 'holdout' | 'streak' | 'modelcard' | 'transparency' | 'ai_memory';
 export type VaultToolId = 'sleep' | 'nutrition' | 'exercise' | 'biases' | 'opportunity' | 'pareto';
 export type MethodPurpose = 'procrastination' | 'memory' | 'practice' | 'bio_mind';
 

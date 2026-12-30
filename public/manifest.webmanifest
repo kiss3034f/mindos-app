@@ -1,0 +1,25 @@
+{
+  "name": "MindOS — Hệ điều hành Tư duy Học tập",
+  "short_name": "MindOS",
+  "description": "Hệ điều hành Tư duy Học tập Cá nhân hóa. Khóa đáp án 4 bước Socratic, Kho nguồn cá nhân, Active Recall & Ebbinghaus — dữ liệu lưu cục bộ trên trình duyệt.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F6F8FB",
+  "theme_color": "#4F46E5",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "/icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

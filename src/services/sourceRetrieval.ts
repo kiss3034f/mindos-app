@@ -8,6 +8,19 @@ import { DIGITAL_MINIMALISM_4, GLUCOSE_6_TIPS, PARETO_10_PRINCIPLES, SLEEP_DO_6 
 export const STRICT_NOT_FOUND_MESSAGE =
   'Không tìm thấy thông tin này trong các nguồn bạn đã chọn. Hãy bật thêm nguồn liên quan hoặc bổ sung tài liệu.';
 
+export const MAX_RAG_USER_CHUNKS = 3;
+export const MAX_RAG_CHUNK_WORDS = 280;
+export const MAX_MINDOS_KB_CHUNKS = 2;
+export const MAX_MINDOS_KB_WORDS = 150;
+
+export function truncateToWords(text: string, maxWords: number): string {
+  const trimmed = text.trim();
+  if (!trimmed || maxWords <= 0) return '';
+  const words = trimmed.split(/\s+/);
+  if (words.length <= maxWords) return trimmed;
+  return `${words.slice(0, maxWords).join(' ')}…`;
+}
+
 export type SourceStudyAction =
   | 'summary_20_80'
   | 'active_recall_3'
@@ -55,6 +68,7 @@ export interface GroundedContext {
   userChunks: RetrievedChunk[];
   mindosChunks: RetrievedMindosChunk[];
   enabledSourceCount: number;
+  topRetrievalScore: number;
   formattedPromptBlock: string;
 }
 
@@ -112,7 +126,7 @@ export function countWords(text: string): number {
 }
 
 /**
- * Split raw text into overlapping chunks (~350–500 words, ~50-word overlap) respecting paragraph boundaries.
+ * Split raw text into overlapping chunks (~250–300 words, ~40-word overlap) respecting paragraph boundaries.
  */
 export function chunkDocument(params: {
   sourceId: string;
@@ -128,9 +142,9 @@ export function chunkDocument(params: {
     sourceTitle,
     subjectTag,
     rawText,
-    targetWords = 380,
-    maxWords = 500,
-    overlapWords = 50,
+    targetWords = 260,
+    maxWords = 300,
+    overlapWords = 40,
   } = params;
 
   const cleaned = rawText.replace(/\r\n/g, '\n').trim();
@@ -322,8 +336,10 @@ function scoreBm25<T>(
 export function retrieveTopChunks(
   query: string,
   sources: StoredCustomSource[],
-  topK = 4,
+  topK = MAX_RAG_USER_CHUNKS,
+  minScore = 0.45,
 ): RetrievedChunk[] {
+  const safeMinScore = Math.max(0.45, Math.min(0.7, minScore));
   const enabled = sources.filter((s) => s.enabled);
   const allChunks: { item: SourceChunk; text: string; title: string }[] = [];
   for (const s of enabled) {
@@ -331,7 +347,7 @@ export function retrieveTopChunks(
       allChunks.push({ item: c, text: c.text, title: `${s.title} ${s.subjectTag}` });
     }
   }
-  const ranked = scoreBm25(query, allChunks, topK, 0.45);
+  const ranked = scoreBm25(query, allChunks, topK, safeMinScore);
   return ranked.map(({ item, score }) => ({
     ...item,
     score,
@@ -399,30 +415,75 @@ export function buildGroundedContext(params: {
   sources: StoredCustomSource[];
   includeMindosKb: boolean;
   topK?: number;
+  fallbackToLeadChunks?: boolean;
+  minScore?: number;
 }): GroundedContext {
-  const { query, mode, sources, includeMindosKb, topK = 4 } = params;
+  const {
+    query,
+    mode,
+    sources,
+    includeMindosKb,
+    topK = MAX_RAG_USER_CHUNKS,
+    fallbackToLeadChunks = false,
+    minScore = 0.45,
+  } = params;
   const enabledSources = sources.filter((s) => s.enabled);
-  const userChunks = enabledSources.length > 0 ? retrieveTopChunks(query, enabledSources, topK) : [];
+
+  // HARD GUARD: Never retrieve or inject source chunks when grounding mode is open_verify ("AI ngoài tự do").
+  if (mode === 'open_verify') {
+    return {
+      mode,
+      userChunks: [],
+      mindosChunks: [],
+      enabledSourceCount: enabledSources.length,
+      topRetrievalScore: 0,
+      formattedPromptBlock: '',
+    };
+  }
+
+  const effectiveTopK = Math.max(0, Math.min(topK, MAX_RAG_USER_CHUNKS));
+  let userChunks =
+    enabledSources.length > 0 && effectiveTopK > 0
+      ? retrieveTopChunks(query, enabledSources, effectiveTopK, minScore)
+      : [];
+
+  if (fallbackToLeadChunks && userChunks.length === 0 && enabledSources.length > 0 && effectiveTopK > 0) {
+    const picked: RetrievedChunk[] = [];
+    const maxChunkRounds = Math.max(...enabledSources.map((s) => s.chunks.length), 0);
+    for (let round = 0; round < maxChunkRounds && picked.length < effectiveTopK; round++) {
+      for (const s of enabledSources) {
+        if (picked.length >= effectiveTopK) break;
+        const c = s.chunks[round];
+        if (!c) continue;
+        picked.push({
+          ...c,
+          score: 1,
+          citation: `[Nguồn: ${s.title} • Đoạn #${c.chunkIndex}]`,
+        });
+      }
+    }
+    userChunks = picked;
+  }
 
   // STRICT ISOLATION: NEVER include MindOS built-in chunks in strict_user_only mode
   const mindosChunks =
     mode === 'strict_user_only' || !includeMindosKb
       ? []
-      : retrieveMindosBuiltInChunks(query, 3);
+      : retrieveMindosBuiltInChunks(query, MAX_MINDOS_KB_CHUNKS);
 
   const lines: string[] = [];
   if (userChunks.length > 0) {
     lines.push('<USER_SOURCES>');
     for (const c of userChunks) {
       const tag = mode === 'strict_user_only' ? c.citation : `[Nguồn của bạn: ${c.sourceTitle} • Đoạn #${c.chunkIndex}]`;
-      lines.push(`${tag}\n${c.text.slice(0, 1200)}`);
+      lines.push(`${tag}\n${truncateToWords(c.text, MAX_RAG_CHUNK_WORDS)}`);
     }
     lines.push('</USER_SOURCES>');
   }
   if (mindosChunks.length > 0) {
     lines.push('<MINDOS_KB>');
     for (const m of mindosChunks) {
-      lines.push(`${m.citation}\n${m.text.slice(0, 700)}`);
+      lines.push(`${m.citation}\n${truncateToWords(m.text, MAX_MINDOS_KB_WORDS)}`);
     }
     lines.push('</MINDOS_KB>');
   }
@@ -432,6 +493,7 @@ export function buildGroundedContext(params: {
     userChunks,
     mindosChunks,
     enabledSourceCount: enabledSources.length,
+    topRetrievalScore: userChunks.length > 0 ? userChunks[0].score : 0,
     formattedPromptBlock: lines.join('\n\n'),
   };
 }

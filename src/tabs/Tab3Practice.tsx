@@ -1,6 +1,12 @@
 // Tab 3 — Phòng Thực hành Đọc đề – Feynman – Chavruta (Focused 1-Step-at-a-Time + Pure-White Reading Paper).
 import React, { useEffect, useMemo, useState } from 'react';
-import type { ActiveQuestionContext } from '../services/byokChatService';
+import {
+  extractTextFromImageByok,
+  isByokActive,
+  loadByokConfig,
+  type ActiveQuestionContext,
+} from '../services/byokChatService';
+import { compressImageFile, extractImageFromClipboard, type CompressedImage } from '../services/imageUtils';
 import { BLOOM_LABEL, QUESTION_TYPE_LABEL, type Question, type Track } from '../data/types';
 import { getBalancedPretestSet } from '../data/questions';
 import { questionMatchesSubject } from '../engine/subjects';
@@ -10,7 +16,8 @@ import { createCard } from '../engine/srs';
 import { normalizeKey, upsertByKey } from '../engine/validate';
 import { uid } from '../engine/time';
 import { Accordion, Pagination, ReportErrorButton, SegmentedTabs, SourceBadge } from '../components/Common';
-import { IconCheck, IconLock, IconUnlock } from '../components/Icons';
+import { MathText } from '../components/MathText';
+import { IconCheck, IconImage, IconLock, IconSparkles, IconUnlock, IconX } from '../components/Icons';
 
 const MODE_ITEMS = [
   { id: 'room4', label: 'Phòng 4 bước (Kho đề 80%)' },
@@ -73,6 +80,58 @@ export function Tab3Practice({
   // Custom pasted problem state
   const [customStem, setCustomStem] = useState('');
   const [customTopic, setCustomTopic] = useState('');
+  const [customImage, setCustomImage] = useState<CompressedImage | null>(null);
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [ocrMsg, setOcrMsg] = useState('');
+  const [ocrErr, setOcrErr] = useState('');
+
+  const handleCustomImageFile = async (file: File | Blob) => {
+    setOcrErr('');
+    setOcrMsg('');
+    try {
+      const compressed = await compressImageFile(file);
+      setCustomImage(compressed);
+    } catch (err) {
+      setOcrErr(err instanceof Error ? err.message : 'Không xử lý được ảnh.');
+    }
+  };
+
+  const handleCustomImageInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) void handleCustomImageFile(file);
+    e.target.value = '';
+  };
+
+  const handleCustomPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const imgFile = extractImageFromClipboard(e);
+    if (imgFile) {
+      e.preventDefault();
+      void handleCustomImageFile(imgFile);
+    }
+  };
+
+  const handleExtractCustomImage = async () => {
+    if (!customImage || ocrLoading) return;
+    setOcrErr('');
+    setOcrMsg('');
+    const cfg = loadByokConfig();
+    if (!isByokActive(cfg)) {
+      setOcrErr('Hãy gắn API Key cá nhân (BYOK) trong Trợ lý Socratic (biểu tượng bánh răng góc trên) để trích xuất chữ & công thức từ ảnh.');
+      return;
+    }
+    setOcrLoading(true);
+    try {
+      const res = await extractTextFromImageByok({ cfg, image: customImage });
+      if (res.ok && res.text) {
+        setCustomStem((prev) => (prev.trim() ? `${prev.trim()}\n\n${res.text}` : res.text));
+        setOcrMsg('Đã trích xuất chữ & công thức ($LaTeX$) từ ảnh. Bạn có thể kiểm tra lại và bấm sang Bước 2.');
+      } else {
+        setOcrErr(res.error || 'Không thể đọc nội dung từ ảnh.');
+      }
+    } finally {
+      setOcrLoading(false);
+    }
+  };
 
   // Pre-Test 80/20 state
   const [preChoices, setPreChoices] = useState<Record<string, number>>({});
@@ -450,7 +509,7 @@ export function Tab3Practice({
                     {BLOOM_LABEL[q.bloom_level]}
                   </span>
                 </div>
-                <p className="text-sm whitespace-pre-line text-heading leading-relaxed">{q.stem}</p>
+                <p className="text-sm whitespace-pre-line text-heading leading-relaxed"><MathText text={q.stem} /></p>
                 <div className="grid sm:grid-cols-2 gap-2">
                   {q.options.map((opt, oi) => (
                     <label
@@ -475,13 +534,13 @@ export function Tab3Practice({
                         onChange={() => setPreChoices((p) => ({ ...p, [q.id]: oi }))}
                         className="mt-0.5"
                       />
-                      <span><strong>{['A', 'B', 'C', 'D'][oi]}.</strong> {opt}</span>
+                      <span><strong>{['A', 'B', 'C', 'D'][oi]}.</strong> <MathText text={opt} /></span>
                     </label>
                   ))}
                 </div>
                 {preSubmitted && (
                   <div className={`text-xs p-3 rounded-xl border-l-4 ${isCorrect ? 'border-l-ok bg-ok-soft text-heading' : 'border-l-bad bg-bad-soft text-heading'}`}>
-                    {isCorrect ? '✓ Đã nắm chắc — có thể bỏ qua phần lý thuyết này.' : `✗ Lỗ hổng 20% cần học kỹ chuyên đề "${q.topic}". ${q.explanation}`}
+                    {isCorrect ? '✓ Đã nắm chắc — có thể bỏ qua phần lý thuyết này.' : <>✗ Lỗ hổng 20% cần học kỹ chuyên đề "{q.topic}". <MathText text={q.explanation} /></>}
                   </div>
                 )}
               </article>
@@ -699,7 +758,7 @@ export function Tab3Practice({
                 </div>
               </div>
               <p className="text-base whitespace-pre-line font-medium text-heading leading-relaxed max-w-[75ch]">
-                {currentQ.stem}
+                <MathText text={currentQ.stem} />
               </p>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-rule">
                 <SourceBadge source={currentQ.source_reference} />
@@ -710,16 +769,68 @@ export function Tab3Practice({
 
           {subMode === 'custom' && (
             <div className="paper-reading rounded-2xl p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-heading">Nhập hoặc chụp ảnh đề bài (dán ảnh trực tiếp bằng Ctrl+V)</span>
+                <label className="btn-secondary text-xs min-h-[34px] px-3 py-1 cursor-pointer">
+                  <IconImage className="w-3.5 h-3.5 text-brand" />
+                  Tải ảnh đề / vở ghi
+                  <input type="file" accept="image/*" onChange={handleCustomImageInput} className="sr-only" />
+                </label>
+              </div>
               <div className="grid sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-1">
                   <label className="label text-xs">Chuyên đề / Môn</label>
                   <input value={customTopic} onChange={(e) => setCustomTopic(e.target.value)} placeholder="VD: Phương trình mũ" className="input" />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="label text-xs">Dán đề bài của bạn (chỉ dùng cục bộ)</label>
-                  <textarea rows={3} value={customStem} onChange={(e) => setCustomStem(e.target.value)} placeholder="Dán nguyên văn đề bài vào đây..." className="input" />
+                  <label className="label text-xs">Dán đề bài hoặc Ctrl+V ảnh bài tập (chỉ dùng cục bộ)</label>
+                  <textarea
+                    rows={3}
+                    value={customStem}
+                    onChange={(e) => setCustomStem(e.target.value)}
+                    onPaste={handleCustomPaste}
+                    placeholder="Dán nguyên văn đề bài hoặc dán ảnh (Ctrl+V) vào đây..."
+                    className="input"
+                  />
                 </div>
               </div>
+              {customImage && (
+                <div className="rounded-xl border border-rule bg-subtle p-3 flex flex-wrap items-center gap-3">
+                  <img src={customImage.dataUrl} alt="Ảnh đề bài đã nén" className="w-20 h-16 object-cover rounded-lg border border-rule" />
+                  <div className="flex-1 min-w-[160px] space-y-1 text-xs">
+                    <div className="font-semibold text-heading">Ảnh đã nén: {customImage.width}×{customImage.height}px · ~{customImage.sizeKB} KB</div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={ocrLoading}
+                        onClick={() => void handleExtractCustomImage()}
+                        className="btn-primary text-xs min-h-[32px] px-3 py-1"
+                      >
+                        <IconSparkles className="w-3.5 h-3.5" />
+                        {ocrLoading ? 'Đang trích xuất...' : 'Trích xuất chữ & công thức từ ảnh'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setCustomImage(null); setOcrMsg(''); setOcrErr(''); }}
+                        className="btn-ghost text-xs min-h-[32px] px-2 py-1"
+                      >
+                        <IconX className="w-3.5 h-3.5" />
+                        Bỏ ảnh
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {ocrMsg && <p className="text-xs font-semibold text-ok">{ocrMsg}</p>}
+              {ocrErr && <p className="text-xs font-semibold text-warn">{ocrErr}</p>}
+              {customStem.trim() && (customStem.includes('$') || /[A-Z][a-z]?\d/.test(customStem)) && (
+                <div className="rounded-xl border border-rule bg-subtle p-3 text-xs space-y-1">
+                  <div className="font-bold text-muted">Xem trước công thức (KaTeX):</div>
+                  <p className="text-sm text-heading whitespace-pre-line leading-relaxed">
+                    <MathText text={customStem} />
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
@@ -732,7 +843,7 @@ export function Tab3Practice({
               </div>
               {subMode === 'room4' && currentQ && (
                 <div className="callout-warn text-xs">
-                  <strong>Gợi ý tầng 1 (Khóa dữ kiện / Bẫy đề):</strong> {currentQ.trap_hint}
+                  <strong>Gợi ý tầng 1 (Khóa dữ kiện / Bẫy đề):</strong> <MathText text={currentQ.trap_hint} />
                 </div>
               )}
               <div className="grid sm:grid-cols-2 gap-4">
@@ -786,7 +897,7 @@ export function Tab3Practice({
                     ? currentQ.socratic_questions
                     : ['Dữ kiện cốt lõi dẫn tới công thức hoặc nguyên lý gốc nào?', 'Nếu bỏ điều kiện biên đó thì kết quả thay đổi ra sao?']
                   ).map((sq, i) => (
-                    <li key={i}>{sq}</li>
+                    <li key={i}><MathText text={sq} /></li>
                   ))}
                 </ul>
               </div>
@@ -804,7 +915,7 @@ export function Tab3Practice({
                       }`}
                     >
                       <input type="radio" name="trial_opt" checked={chosenOpt === oi} onChange={() => setChosenOpt(oi)} className="mt-1" />
-                      <span><strong>{['A', 'B', 'C', 'D'][oi]}.</strong> {opt}</span>
+                      <span><strong>{['A', 'B', 'C', 'D'][oi]}.</strong> <MathText text={opt} /></span>
                     </label>
                   ))}
                 </div>
@@ -847,11 +958,13 @@ export function Tab3Practice({
               {subMode === 'room4' && currentQ && (
                 <div className={chosenOpt === currentQ.answer_index ? 'callout-ok space-y-2' : 'callout-bad space-y-2'}>
                   <div className="font-bold">
-                    {chosenOpt === currentQ.answer_index
-                      ? `✓ Chính xác! Đáp án: ${['A', 'B', 'C', 'D'][currentQ.answer_index]}. ${currentQ.options[currentQ.answer_index]}`
-                      : `✗ Chưa đúng (bạn chọn ${chosenOpt !== null ? ['A', 'B', 'C', 'D'][chosenOpt] : '—'}). Đáp án đúng: ${['A', 'B', 'C', 'D'][currentQ.answer_index]}. ${currentQ.options[currentQ.answer_index]}`}
+                    {chosenOpt === currentQ.answer_index ? (
+                      <>✓ Chính xác! Đáp án: {['A', 'B', 'C', 'D'][currentQ.answer_index]}. <MathText text={currentQ.options[currentQ.answer_index]} /></>
+                    ) : (
+                      <>✗ Chưa đúng (bạn chọn {chosenOpt !== null ? ['A', 'B', 'C', 'D'][chosenOpt] : '—'}). Đáp án đúng: {['A', 'B', 'C', 'D'][currentQ.answer_index]}. <MathText text={currentQ.options[currentQ.answer_index]} /></>
+                    )}
                   </div>
-                  <p className="text-sm leading-relaxed">{currentQ.explanation}</p>
+                  <p className="text-sm leading-relaxed"><MathText text={currentQ.explanation} /></p>
                   {(!(chosenOpt === currentQ.answer_index) || unsure) && (
                     <p className="text-xs font-semibold">→ Đã tự động ghi vào Sổ Lỗi Sai 20/80 & lên lịch ôn Ebbinghaus.</p>
                   )}
@@ -860,7 +973,7 @@ export function Tab3Practice({
 
               <div className="callout-violet text-sm space-y-1">
                 <div className="font-bold">Câu hỏi phản biện ngược (Chavruta):</div>
-                <p>{subMode === 'room4' && currentQ ? currentQ.reverse_question : 'Nếu đổi một dữ kiện đầu vào hoặc bỏ một giả thiết của đề này, kết luận còn đúng không?'}</p>
+                <p><MathText text={subMode === 'room4' && currentQ ? currentQ.reverse_question : 'Nếu đổi một dữ kiện đầu vào hoặc bỏ một giả thiết của đề này, kết luận còn đúng không?'} /></p>
               </div>
 
               <div>
@@ -902,7 +1015,7 @@ export function Tab3Practice({
                     </button>
                   </div>
                   {aiErr && <p className="text-bad font-semibold">{aiErr}</p>}
-                  {aiReply && <div className="whitespace-pre-line bg-subtle p-3 rounded-xl border border-rule text-heading">{aiReply}</div>}
+                  {aiReply && <div className="whitespace-pre-line bg-subtle p-3 rounded-xl border border-rule text-heading"><MathText text={aiReply} /></div>}
                 </div>
               </Accordion>
 
