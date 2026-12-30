@@ -115,6 +115,7 @@ export function App() {
   const [examActive, setExamActive] = useState(false);
   const [customSources, setCustomSources] = useState<StoredCustomSource[]>([]);
   const [externalActionRequest, setExternalActionRequest] = useState<{ action: SourceStudyAction; nonce: number } | null>(null);
+  const [openByokSettingsNonce, setOpenByokSettingsNonce] = useState(0);
   const [toast, setToast] = useState<ToastState>(null);
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -178,6 +179,7 @@ export function App() {
     title: string;
     subjectTag: string;
     kind: StoredCustomSource['kind'];
+    sourceFormat?: StoredCustomSource['sourceFormat'];
     fileName?: string;
     rawText: string;
   }) => {
@@ -749,6 +751,7 @@ export function App() {
               onExportSources={handleExportSources}
               onImportSources={handleImportSources}
               onRunStudyAction={(action) => setExternalActionRequest({ action, nonce: Date.now() })}
+              onOpenByokSettings={() => setOpenByokSettingsNonce((n) => n + 1)}
               onUpdateState={updateState}
               onReportError={handleReportError}
               onActiveQuestionChange={setActiveQuestion}
@@ -881,6 +884,7 @@ export function App() {
         groundingMode={groundingMode}
         includeMindosKb={includeMindosKb}
         externalActionRequest={externalActionRequest}
+        openSettingsNonce={openByokSettingsNonce}
         lockedForExam={examActive}
         onChangeGroundingMode={(mode) =>
           updateState((prev) => ({ ...prev, settings: { ...prev.settings, grounding_mode: mode } }), true)

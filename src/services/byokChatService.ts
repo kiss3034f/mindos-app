@@ -1358,9 +1358,8 @@ export async function extractTextFromImageByok(params: {
   }
 
   const ocrInstruction =
-    'Hãy trích xuất toàn bộ chữ và công thức Toán/Lí/Hóa trong ảnh thành văn bản Markdown sạch. ' +
-    'Dùng $...$ cho công thức nội dòng và $$...$$ cho công thức đứng riêng. ' +
-    'KHÔNG giải bài, KHÔNG thêm lời bình thừa; chỉ trả về nội dung trích xuất chính xác.';
+    'Trích xuất chính xác toàn bộ chữ, tiêu đề và công thức Toán/Lí/Hóa trong ảnh sang định dạng Markdown sạch. ' +
+    'Công thức viết bằng LaTeX (`$...$` hoặc `$$...$$`). Không giải bài, không thêm bình luận ngoài ảnh.';
 
   if (cfg.provider === 'gemini') {
     const key = cfg.apiKey.trim();

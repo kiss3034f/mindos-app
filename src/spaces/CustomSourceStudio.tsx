@@ -1,37 +1,44 @@
 // NotebookLM-style Custom Source Studio backed by IndexedDB (mindos_custom_sources_db).
-// Anti-freeze design: raw text lives in IndexedDB, never dumped into localStorage mindos.v2 or Profile JSON export.
-import React, { useMemo, useState } from 'react';
-import type {
-  SourceStudyAction,
-  StoredCustomSource,
+// Supports client-side PDF (.pdf), Word (.docx), Images (.png/.jpg/.webp + Ctrl+V), and text/Markdown notes.
+// Zero initial bundle bloat: pdfjs-dist & mammoth load lazily inside fileExtractor.ts.
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  inferSourceFormat,
+  type SourceStudyAction,
+  type StoredCustomSource,
 } from '../services/sourceRetrieval';
 import { computeSourcesStorageStats } from '../services/sourceStore';
-import { extractTextFromImageByok, isByokActive, loadByokConfig } from '../services/byokChatService';
+import { isByokActive, loadByokConfig } from '../services/byokChatService';
 import { compressImageFile, extractImageFromClipboard, type CompressedImage } from '../services/imageUtils';
+import {
+  extractDocxFile,
+  extractImageBatchWithByok,
+  extractPdfFile,
+  extractScannedPdfPagesWithByok,
+  MAX_BATCH_IMAGES,
+  MAX_SCANNED_PDF_OCR_PAGES,
+  parsePageRange,
+  validateUploadFile,
+  type ExtractedSourceFormat,
+} from '../services/fileExtractor';
 import { MathText } from '../components/MathText';
 import {
   IconBook,
   IconEye,
   IconFolder,
   IconImage,
+  IconKey,
   IconPlus,
   IconSparkles,
   IconTrash,
   IconX,
 } from '../components/Icons';
 
-const KIND_LABEL: Record<StoredCustomSource['kind'], string> = {
-  note: 'Ghi chú / Markdown',
-  problem: 'Đề bài tự sưu tầm',
-  summary: 'Tóm tắt SGK / Đề cương',
-  file: 'Tệp cục bộ',
-};
-
-const KIND_BADGE: Record<StoredCustomSource['kind'], string> = {
-  note: 'bg-brand-soft text-brand',
-  problem: 'bg-violet-ui-soft text-violet-ui',
-  summary: 'bg-ok-soft text-ok',
-  file: 'bg-warn-soft text-warn',
+const FORMAT_BADGE: Record<ExtractedSourceFormat, { label: string; cls: string }> = {
+  pdf: { label: 'PDF', cls: 'bg-bad-soft text-bad border border-bad/30' },
+  docx: { label: 'DOCX', cls: 'bg-brand-soft text-brand border border-brand/30' },
+  image: { label: 'ẢNH', cls: 'bg-warn-soft text-warn border border-warn/30' },
+  text: { label: 'GHI CHÚ', cls: 'bg-ok-soft text-ok border border-ok/30' },
 };
 
 export const QUICK_STUDY_PILLS: { id: SourceStudyAction; label: string }[] = [
@@ -54,6 +61,7 @@ export function CustomSourceStudio({
   onSendToRecall,
   onSendToPractice,
   onRunStudyAction,
+  onOpenByokSettings,
   onNotify,
 }: {
   sources: StoredCustomSource[];
@@ -63,6 +71,7 @@ export function CustomSourceStudio({
     title: string;
     subjectTag: string;
     kind: StoredCustomSource['kind'];
+    sourceFormat?: StoredCustomSource['sourceFormat'];
     fileName?: string;
     rawText: string;
   }) => Promise<void>;
@@ -74,6 +83,7 @@ export function CustomSourceStudio({
   onSendToRecall: (text: string) => void;
   onSendToPractice: (topic: string, stem: string) => void;
   onRunStudyAction: (action: SourceStudyAction) => void;
+  onOpenByokSettings?: () => void;
   onNotify?: (msg: string, tone?: 'ok' | 'info' | 'warn') => void;
 }) {
   const subjectOptions = useMemo(() => {
@@ -84,112 +94,346 @@ export function CustomSourceStudio({
   const [title, setTitle] = useState('');
   const [subjectTag, setSubjectTag] = useState(subjectOptions[0] || 'Khác');
   const [kind, setKind] = useState<StoredCustomSource['kind']>('note');
+  const [sourceFormat, setSourceFormat] = useState<ExtractedSourceFormat>('text');
   const [content, setContent] = useState('');
   const [fileName, setFileName] = useState<string | undefined>(undefined);
   const [fileErr, setFileErr] = useState('');
   const [saving, setSaving] = useState(false);
   const [filterSubj, setFilterSubj] = useState<string>('all');
   const [previewSrc, setPreviewSrc] = useState<StoredCustomSource | null>(null);
-  const [srcImage, setSrcImage] = useState<CompressedImage | null>(null);
-  const [ocrLoading, setOcrLoading] = useState(false);
+  const [showKatexPreview, setShowKatexPreview] = useState(false);
+
+  // Drag-and-drop & extraction state
+  const [isDragging, setIsDragging] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const [progressPct, setProgressPct] = useState(0);
+  const [progressText, setProgressText] = useState('');
   const [ocrNote, setOcrNote] = useState('');
+  const extractAbortRef = useRef<AbortController | null>(null);
 
-  const handleSourceImageFile = async (file: File | Blob) => {
-    setFileErr('');
-    setOcrNote('');
-    try {
-      const compressed = await compressImageFile(file);
-      setSrcImage(compressed);
-    } catch (err) {
-      setFileErr(err instanceof Error ? err.message : 'Không xử lý được ảnh.');
-    }
-  };
+  // Huge PDF (> 60 pages) & Scanned PDF state
+  const [pendingHugePdf, setPendingHugePdf] = useState<{ file: File; totalPages: number } | null>(null);
+  const [hugePdfRange, setHugePdfRange] = useState('1-20');
+  const [pendingScannedPdf, setPendingScannedPdf] = useState<{ file: File; totalPages: number } | null>(null);
+  const [scanStartPage, setScanStartPage] = useState(1);
+  const [scanEndPage, setScanEndPage] = useState(5);
 
-  const handleSourceImageInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) void handleSourceImageFile(file);
-    e.target.value = '';
-  };
-
-  const handleSourcePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const imgFile = extractImageFromClipboard(e);
-    if (imgFile) {
-      e.preventDefault();
-      void handleSourceImageFile(imgFile);
-    }
-  };
-
-  const handleExtractSourceImage = async () => {
-    if (!srcImage || ocrLoading) return;
-    setFileErr('');
-    setOcrNote('');
-    const cfg = loadByokConfig();
-    if (!isByokActive(cfg)) {
-      setFileErr('Hãy gắn API Key cá nhân (BYOK) trong Trợ lý Socratic (biểu tượng bánh răng) để trích xuất chữ & công thức từ ảnh.');
-      return;
-    }
-    setOcrLoading(true);
-    try {
-      const res = await extractTextFromImageByok({ cfg, image: srcImage });
-      if (res.ok && res.text) {
-        setContent((prev) => (prev.trim() ? `${prev.trim()}\n\n${res.text}` : res.text));
-        if (!title.trim() && srcImage.fileName) {
-          setTitle(srcImage.fileName.replace(/\.(png|jpe?g|webp|gif)$/i, ''));
-        }
-        setOcrNote('Đã trích xuất chữ & công thức ($LaTeX$) từ ảnh — sẵn sàng lưu vào IndexedDB.');
-      } else {
-        setFileErr(res.error || 'Không thể đọc nội dung từ ảnh.');
-      }
-    } finally {
-      setOcrLoading(false);
-    }
-  };
+  // Multi-image batch state (up to 5 images)
+  const [imageBatch, setImageBatch] = useState<CompressedImage[]>([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const storageStats = useMemo(() => computeSourcesStorageStats(sources), [sources]);
   const usedSubjects = useMemo(() => Array.from(new Set(sources.map((s) => s.subjectTag))), [sources]);
-
   const filteredSources = useMemo(() => {
     if (filterSubj === 'all') return sources;
     return sources.filter((s) => s.subjectTag === filterSubj);
   }, [sources, filterSubj]);
 
-  const handleLoadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const input = e.target;
-    const file = input.files?.[0];
-    if (!file) return;
-    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-    if (ext === 'pdf') {
-      setFileErr('Để giữ bản offline 1 tệp siêu nhẹ và tránh lỗi font PDF tiếng Việt, vui lòng copy-paste nội dung từ PDF vào ô văn bản bên dưới.');
-      input.value = '';
+  const byokReady = isByokActive(loadByokConfig());
+
+  useEffect(() => {
+    return () => {
+      extractAbortRef.current?.abort();
+    };
+  }, []);
+
+  const addImagesToBatch = async (files: (File | Blob)[]) => {
+    setFileErr('');
+    setOcrNote('');
+    const remainingSlots = MAX_BATCH_IMAGES - imageBatch.length;
+    if (remainingSlots <= 0) {
+      setFileErr(`Mỗi lượt hỗ trợ tối đa ${MAX_BATCH_IMAGES} ảnh. Hãy trích xuất hoặc bỏ bớt ảnh cũ nhé.`);
       return;
     }
-    if (!['txt', 'md', 'csv', 'json'].includes(ext)) {
-      setFileErr('Chỉ hỗ trợ trực tiếp tệp .txt, .md, .csv, .json (hoặc copy-paste từ PDF/Word).');
-      input.value = '';
+    const toProcess = files.slice(0, remainingSlots);
+    const compressedList: CompressedImage[] = [];
+    for (const f of toProcess) {
+      const check = validateUploadFile({
+        name: f instanceof File ? f.name : 'anh-dan.png',
+        size: f.size,
+        type: f.type,
+      });
+      if (!check.ok) {
+        setFileErr(check.error);
+        continue;
+      }
+      try {
+        const comp = await compressImageFile(f);
+        compressedList.push(comp);
+      } catch (err) {
+        setFileErr(err instanceof Error ? err.message : 'Không xử lý được ảnh.');
+      }
+    }
+    if (compressedList.length > 0) {
+      setImageBatch((prev) => [...prev, ...compressedList].slice(0, MAX_BATCH_IMAGES));
+      setSourceFormat('image');
+      setKind('file');
+      if (!title.trim() && compressedList[0].fileName) {
+        setTitle(compressedList[0].fileName.replace(/\.(png|jpe?g|webp)$/i, ''));
+      }
+    }
+  };
+
+  // Global Ctrl+V image paste while Source Studio is active
+  useEffect(() => {
+    const onWindowPaste = (e: ClipboardEvent) => {
+      const imgFile = extractImageFromClipboard(e);
+      if (imgFile) {
+        e.preventDefault();
+        void addImagesToBatch([imgFile]);
+      }
+    };
+    window.addEventListener('paste', onWindowPaste);
+    return () => window.removeEventListener('paste', onWindowPaste);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imageBatch.length, title]);
+
+  const cancelExtraction = () => {
+    extractAbortRef.current?.abort();
+  };
+
+  const runPdfExtraction = async (file: File, startPage?: number, endPage?: number) => {
+    extractAbortRef.current?.abort();
+    const controller = new AbortController();
+    extractAbortRef.current = controller;
+    setExtracting(true);
+    setProgressPct(5);
+    setProgressText('Đang chuẩn bị đọc tệp PDF...');
+    setFileErr('');
+    setOcrNote('');
+    setPendingHugePdf(null);
+    setPendingScannedPdf(null);
+
+    try {
+      const res = await extractPdfFile(file, {
+        startPage,
+        endPage,
+        signal: controller.signal,
+        onProgress: (pct, msg) => {
+          setProgressPct(pct);
+          setProgressText(msg);
+        },
+      });
+      if (!res.ok) {
+        setFileErr(res.error || 'Không đọc được tệp PDF.');
+        return;
+      }
+      if (res.isHugePdf) {
+        setPendingHugePdf({ file, totalPages: res.totalPages });
+        setHugePdfRange(`1-${Math.min(20, res.totalPages)}`);
+        setOcrNote(`Tệp PDF có ${res.totalPages} trang (khá lớn). Hãy chọn khoảng trang cần học (ví dụ: 1-20) để máy xử lý mượt nhất.`);
+        return;
+      }
+      setFileName(file.name);
+      setKind('file');
+      setSourceFormat('pdf');
+      if (!title.trim()) setTitle(res.suggestedTitle);
+
+      if (res.isScanned) {
+        setPendingScannedPdf({ file, totalPages: res.totalPages });
+        setScanStartPage(1);
+        setScanEndPage(Math.min(MAX_SCANNED_PDF_OCR_PAGES, res.totalPages));
+        if (res.markdown) setContent(res.markdown);
+        setOcrNote(
+          `PDF này là dạng ảnh chụp (${res.totalPages} trang) nên chưa có lớp chữ sẵn. Bạn có thể dùng AI (BYOK) đọc tối đa ${MAX_SCANNED_PDF_OCR_PAGES} trang/lần ngay bên dưới.`,
+        );
+      } else {
+        setContent(res.markdown);
+        setOcrNote(`Đã trích xuất thành công ${res.extractedPages} trang từ PDF (0 token). Kiểm tra lại rồi bấm "Lưu vào Kho Nguồn cá nhân".`);
+      }
+    } finally {
+      if (extractAbortRef.current === controller) extractAbortRef.current = null;
+      setExtracting(false);
+    }
+  };
+
+  const runDocxExtraction = async (file: File) => {
+    extractAbortRef.current?.abort();
+    const controller = new AbortController();
+    extractAbortRef.current = controller;
+    setExtracting(true);
+    setProgressPct(10);
+    setProgressText('Đang chuẩn bị đọc tệp Word...');
+    setFileErr('');
+    setOcrNote('');
+    setPendingHugePdf(null);
+    setPendingScannedPdf(null);
+
+    try {
+      const res = await extractDocxFile(file, {
+        signal: controller.signal,
+        onProgress: (pct, msg) => {
+          setProgressPct(pct);
+          setProgressText(msg);
+        },
+      });
+      if (!res.ok) {
+        setFileErr(res.error || 'Không đọc được tệp .docx.');
+        return;
+      }
+      setFileName(file.name);
+      setKind('file');
+      setSourceFormat('docx');
+      if (!title.trim()) setTitle(res.suggestedTitle);
+      setContent(res.markdown);
+      setOcrNote('Đã trích xuất nội dung Word (.docx) thành Markdown sạch (0 token). Bạn có thể chỉnh sửa trước khi lưu.');
+    } finally {
+      if (extractAbortRef.current === controller) extractAbortRef.current = null;
+      setExtracting(false);
+    }
+  };
+
+  const handleFilesSelected = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+    setFileErr('');
+    setOcrNote('');
+
+    // Separate images for batch processing vs single document
+    const imgFiles: File[] = [];
+    const docFiles: File[] = [];
+
+    for (const f of files) {
+      const check = validateUploadFile(f);
+      if (!check.ok) {
+        setFileErr(check.error);
+        continue;
+      }
+      if (check.kind === 'image') imgFiles.push(f);
+      else docFiles.push(f);
+    }
+
+    if (imgFiles.length > 0) {
+      await addImagesToBatch(imgFiles);
+    }
+
+    const doc = docFiles[0];
+    if (!doc) return;
+    const docCheck = validateUploadFile(doc);
+    if (!docCheck.ok) return;
+
+    if (docCheck.kind === 'pdf') {
+      await runPdfExtraction(doc);
       return;
     }
-    if (file.size > 1_500_000) {
-      setFileErr('Tệp vượt quá 1.5 MB. Hãy cắt phần trọng tâm 20/80 để truy xuất nhanh nhất.');
-      input.value = '';
+    if (docCheck.kind === 'docx') {
+      await runDocxExtraction(doc);
       return;
     }
+
+    // Plain text / Markdown / CSV / JSON
     const reader = new FileReader();
     reader.onload = () => {
       const text = String(reader.result ?? '').trim();
       setContent(text);
-      setFileName(file.name);
+      setFileName(doc.name);
       setKind('file');
+      setSourceFormat('text');
       if (!title.trim()) {
-        setTitle(file.name.replace(/\.(txt|md|csv|json)$/i, ''));
+        setTitle(doc.name.replace(/\.(txt|md|csv|json)$/i, ''));
       }
-      setFileErr('');
-      input.value = '';
+      setOcrNote(`Đã nạp tệp văn bản cục bộ: ${doc.name}.`);
     };
-    reader.onerror = () => {
-      setFileErr('Không đọc được tệp cục bộ.');
-      input.value = '';
-    };
-    reader.readAsText(file, 'utf-8');
+    reader.onerror = () => setFileErr('Không đọc được tệp văn bản cục bộ.');
+    reader.readAsText(doc, 'utf-8');
+  };
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      void handleFilesSelected(e.target.files);
+    }
+    e.target.value = '';
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      void handleFilesSelected(e.dataTransfer.files);
+    }
+  };
+
+  const handleExtractImageBatch = async () => {
+    if (imageBatch.length === 0 || extracting) return;
+    const cfg = loadByokConfig();
+    if (!isByokActive(cfg)) {
+      setFileErr('Hãy gắn API Key cá nhân (BYOK) trong Trợ lý Socratic để AI trích xuất chữ & công thức từ ảnh.');
+      return;
+    }
+    extractAbortRef.current?.abort();
+    const controller = new AbortController();
+    extractAbortRef.current = controller;
+    setExtracting(true);
+    setProgressPct(5);
+    setProgressText(`Đang đọc ${imageBatch.length} ảnh...`);
+    setFileErr('');
+    setOcrNote('');
+
+    try {
+      const res = await extractImageBatchWithByok({
+        images: imageBatch,
+        cfg,
+        signal: controller.signal,
+        onProgress: (pct, msg) => {
+          setProgressPct(pct);
+          setProgressText(msg);
+        },
+      });
+      if (!res.ok) {
+        setFileErr(res.error || 'Không thể trích xuất nội dung từ ảnh.');
+        return;
+      }
+      setContent((prev) => (prev.trim() ? `${prev.trim()}\n\n${res.markdown}` : res.markdown));
+      setSourceFormat('image');
+      setKind('file');
+      setFileName(imageBatch[0]?.fileName || `anh-chup-${imageBatch.length}.jpg`);
+      if (!title.trim()) setTitle(`Ghi chú từ ${res.processedCount} ảnh chụp`);
+      setOcrNote(`Đã trích xuất thành công ${res.processedCount} ảnh thành Markdown + $LaTeX$. Kiểm tra lại rồi bấm lưu nhé.`);
+    } finally {
+      if (extractAbortRef.current === controller) extractAbortRef.current = null;
+      setExtracting(false);
+    }
+  };
+
+  const handleExtractScannedPdf = async () => {
+    if (!pendingScannedPdf || extracting) return;
+    const cfg = loadByokConfig();
+    if (!isByokActive(cfg)) {
+      setFileErr('Hãy gắn API Key cá nhân (BYOK) trong Trợ lý Socratic để đọc PDF dạng ảnh chụp.');
+      return;
+    }
+    extractAbortRef.current?.abort();
+    const controller = new AbortController();
+    extractAbortRef.current = controller;
+    setExtracting(true);
+    setProgressPct(5);
+    setProgressText('Đang chuẩn bị đọc PDF ảnh chụp bằng AI...');
+    setFileErr('');
+
+    try {
+      const res = await extractScannedPdfPagesWithByok({
+        file: pendingScannedPdf.file,
+        cfg,
+        startPage: scanStartPage,
+        endPage: scanEndPage,
+        signal: controller.signal,
+        onProgress: (pct, msg) => {
+          setProgressPct(pct);
+          setProgressText(msg);
+        },
+      });
+      if (!res.ok) {
+        setFileErr(res.error || 'Không đọc được các trang PDF ảnh chụp.');
+        return;
+      }
+      setContent((prev) => (prev.trim() ? `${prev.trim()}\n\n${res.markdown}` : res.markdown));
+      setSourceFormat('pdf');
+      setPendingScannedPdf(null);
+      setOcrNote(`Đã đọc ${res.pagesProcessed} trang PDF ảnh chụp bằng AI (BYOK). Kiểm tra lại nội dung rồi bấm lưu.`);
+    } finally {
+      if (extractAbortRef.current === controller) extractAbortRef.current = null;
+      setExtracting(false);
+    }
   };
 
   const handleImportJsonFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -218,13 +462,21 @@ export function CustomSourceStudio({
         title: title.trim(),
         subjectTag: subjectTag || 'Khác',
         kind,
+        sourceFormat,
         fileName,
         rawText: content.trim(),
       });
       setTitle('');
       setContent('');
       setFileName(undefined);
+      setSourceFormat('text');
+      setKind('note');
+      setImageBatch([]);
+      setPendingHugePdf(null);
+      setPendingScannedPdf(null);
+      setShowKatexPreview(false);
       setFileErr('');
+      setOcrNote('');
     } finally {
       setSaving(false);
     }
@@ -236,7 +488,7 @@ export function CustomSourceStudio({
         <div>
           <h2 className="text-lg font-bold text-heading tracking-tight">Kho Nguồn Cá Nhân (Source Studio)</h2>
           <p className="text-sm text-muted mt-0.5">
-            Lưu trữ trong <strong>IndexedDB</strong> cục bộ — chia đoạn tự động để Trợ lý Socratic & BM25 trích dẫn chính xác kiểu NotebookLM mà không làm nặng <code>localStorage</code>.
+            Lưu trữ trong <strong>IndexedDB</strong> cục bộ — hỗ trợ PDF, Word (<code>.docx</code>), ảnh chụp (<code>Ctrl+V</code>) &amp; ghi chú chữ để Trợ lý Socratic trích dẫn chính xác.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -274,7 +526,7 @@ export function CustomSourceStudio({
           <span>
             <strong className="text-sm">Kho kiến thức gốc MindOS</strong>
             <span className="block text-muted">
-              Gồm 12+ phương pháp học, 13 bẫy tâm lý, Pareto 20/80 & sinh học. Tự động bị loại trừ khi Chatbox bật chế độ <em>"Chỉ dùng nguồn tôi chọn"</em>.
+              Gồm 12+ phương pháp học, 13 bẫy tâm lý, Pareto 20/80 &amp; sinh học. Tự động bị loại trừ khi Chatbox bật chế độ <em>"Chỉ theo tài liệu của tôi"</em>.
             </span>
           </span>
         </label>
@@ -283,7 +535,7 @@ export function CustomSourceStudio({
         </span>
       </div>
 
-      {/* Quick Study Pills (shown when ≥ 1 custom source is checked ON) */}
+      {/* Quick Study Pills */}
       {storageStats.enabledCount > 0 && (
         <section className="card p-4 bg-brand-soft/60 border-brand/30 space-y-2.5">
           <div className="flex items-center gap-2 text-xs font-bold text-heading">
@@ -305,30 +557,252 @@ export function CustomSourceStudio({
         </section>
       )}
 
-      {/* Add Source Form */}
+      {/* Add Source Form with Drag-and-Drop Zone */}
       <form onSubmit={handleSave} className="card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-heading flex items-center gap-2">
             <IconPlus className="w-4 h-4 text-brand" />
-            Thêm nguồn học mới (dán văn bản hoặc tải tệp)
+            Thêm nguồn học mới (PDF, Word .docx, Ảnh hoặc ghi chú)
           </h3>
-          <div className="flex flex-wrap gap-2">
-            <label className="btn-secondary text-xs min-h-[34px] px-3 py-1 cursor-pointer">
-              <IconImage className="w-3.5 h-3.5 text-brand" />
-              Tải ảnh đề / vở ghi
-              <input type="file" accept="image/*" onChange={handleSourceImageInput} className="sr-only" />
-            </label>
-            <label className="btn-secondary text-xs min-h-[34px] px-3 py-1 cursor-pointer">
-              Tải tệp .txt / .md / .csv / .json
-              <input
-                type="file"
-                accept=".txt,.md,.csv,.json,.pdf,text/plain,text/markdown,text/csv,application/json"
-                onChange={handleLoadFile}
-                className="sr-only"
-              />
-            </label>
-          </div>
+          {sourceFormat !== 'text' && (
+            <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${FORMAT_BADGE[sourceFormat].cls}`}>
+              {FORMAT_BADGE[sourceFormat].label}
+            </span>
+          )}
         </div>
+
+        {/* Drag-and-Drop / Click Upload Zone */}
+        <div
+          role="button"
+          tabIndex={0}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={handleDrop}
+          onClick={() => fileInputRef.current?.click()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              fileInputRef.current?.click();
+            }
+          }}
+          aria-label="Khu vực kéo thả hoặc chọn tệp PDF, Word, ảnh hoặc văn bản"
+          className={`rounded-2xl border-2 border-dashed p-5 text-center transition-colors cursor-pointer space-y-2 ${
+            isDragging
+              ? 'border-brand bg-brand-soft'
+              : 'border-rule bg-subtle/60 hover:border-brand hover:bg-brand-soft/40'
+          }`}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept=".pdf,.docx,.doc,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.webp,image/*"
+            onChange={handleFileInputChange}
+            className="sr-only"
+          />
+          <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
+            <span className={`px-2 py-0.5 rounded-full font-bold ${FORMAT_BADGE.pdf.cls}`}>PDF</span>
+            <span className={`px-2 py-0.5 rounded-full font-bold ${FORMAT_BADGE.docx.cls}`}>Word .docx</span>
+            <span className={`px-2 py-0.5 rounded-full font-bold ${FORMAT_BADGE.image.cls}`}>Ảnh chụp / Ctrl+V</span>
+            <span className={`px-2 py-0.5 rounded-full font-bold ${FORMAT_BADGE.text.cls}`}>Ghi chú chữ</span>
+          </div>
+          <p className="text-xs font-semibold text-heading">
+            Kéo thả tệp vào đây, bấm để chọn tệp hoặc dán ảnh trực tiếp bằng <kbd className="px-1.5 py-0.5 rounded bg-card border border-rule text-[10px]">Ctrl+V</kbd>
+          </p>
+          <p className="text-[11px] text-muted">
+            PDF &amp; Word ≤ 15 MB (đọc 100% cục bộ, 0 token) · Ảnh ≤ 10 MB/ảnh, tối đa 5 ảnh/lần (nén tự động)
+          </p>
+        </div>
+
+        {/* Live Progress Bar & Cancel */}
+        {extracting && (
+          <div className="rounded-xl border border-brand/30 bg-brand-soft/60 p-3 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-heading">{progressText || 'Đang xử lý tệp...'}</span>
+              <button
+                type="button"
+                onClick={cancelExtraction}
+                className="text-bad font-bold underline cursor-pointer shrink-0"
+              >
+                Hủy
+              </button>
+            </div>
+            <div className="h-2 rounded-full bg-card overflow-hidden">
+              <div
+                className="h-full bg-brand rounded-full transition-all duration-200"
+                style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Huge PDF (> 60 pages) Page Range Selector */}
+        {pendingHugePdf && (
+          <div className="rounded-xl border border-warn/40 bg-warn-soft p-3.5 text-xs space-y-2">
+            <div className="font-bold text-heading">
+              Tệp "{pendingHugePdf.file.name}" có {pendingHugePdf.totalPages} trang — hãy chọn khoảng trang cần đọc
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={hugePdfRange}
+                onChange={(e) => setHugePdfRange(e.target.value)}
+                placeholder="VD: 1-20"
+                className="input text-xs min-h-[34px] w-32 bg-card"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const { startPage, endPage } = parsePageRange(hugePdfRange, pendingHugePdf.totalPages);
+                  void runPdfExtraction(pendingHugePdf.file, startPage, endPage);
+                }}
+                className="btn-primary text-xs min-h-[34px] px-3 py-1"
+              >
+                Đọc khoảng trang này
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingHugePdf(null)}
+                className="btn-ghost text-xs min-h-[34px] px-2 py-1"
+              >
+                Bỏ qua
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Scanned PDF 1-Click BYOK Vision Fallback */}
+        {pendingScannedPdf && (
+          <div className="rounded-xl border border-warn/40 bg-warn-soft p-3.5 text-xs space-y-2.5">
+            <div className="font-bold text-heading">
+              PDF này là dạng ảnh chụp — Dùng AI (BYOK) đọc chữ từ các trang đã chọn (tối đa {MAX_SCANNED_PDF_OCR_PAGES} trang/lần)
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-heading">
+                Từ trang
+                <input
+                  type="number"
+                  min={1}
+                  max={pendingScannedPdf.totalPages}
+                  value={scanStartPage}
+                  onChange={(e) => setScanStartPage(Math.max(1, Number(e.target.value) || 1))}
+                  className="input text-xs min-h-[32px] w-16 py-1 bg-card"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-heading">
+                đến trang
+                <input
+                  type="number"
+                  min={scanStartPage}
+                  max={Math.min(pendingScannedPdf.totalPages, scanStartPage + MAX_SCANNED_PDF_OCR_PAGES - 1)}
+                  value={scanEndPage}
+                  onChange={(e) =>
+                    setScanEndPage(
+                      Math.min(
+                        pendingScannedPdf.totalPages,
+                        scanStartPage + MAX_SCANNED_PDF_OCR_PAGES - 1,
+                        Math.max(scanStartPage, Number(e.target.value) || scanStartPage),
+                      ),
+                    )
+                  }
+                  className="input text-xs min-h-[32px] w-16 py-1 bg-card"
+                />
+              </label>
+              {byokReady ? (
+                <button
+                  type="button"
+                  disabled={extracting}
+                  onClick={() => void handleExtractScannedPdf()}
+                  className="btn-primary text-xs min-h-[34px] px-3 py-1"
+                >
+                  <IconSparkles className="w-3.5 h-3.5" />
+                  Đọc chữ bằng AI (BYOK)
+                </button>
+              ) : (
+                onOpenByokSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenByokSettings}
+                    className="btn-secondary text-xs min-h-[34px] px-3 py-1"
+                  >
+                    <IconKey className="w-3.5 h-3.5 text-brand" />
+                    Mở cài đặt API Key (BYOK)
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Multi-Image Batch Strip (Up to 5 Images) */}
+        {imageBatch.length > 0 && (
+          <div className="rounded-xl border border-rule bg-subtle p-3.5 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-heading inline-flex items-center gap-1.5">
+                <IconImage className="w-4 h-4 text-brand" />
+                Ảnh đã chọn ({imageBatch.length}/{MAX_BATCH_IMAGES})
+              </span>
+              <button
+                type="button"
+                onClick={() => setImageBatch([])}
+                className="text-muted hover:text-bad underline cursor-pointer"
+              >
+                Xóa tất cả ảnh
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2.5">
+              {imageBatch.map((img, idx) => (
+                <div key={idx} className="relative rounded-lg border border-rule bg-card p-1.5 w-28 space-y-1">
+                  <img
+                    src={img.dataUrl}
+                    alt={`Ảnh ${idx + 1} đã nén`}
+                    className="w-full h-16 object-cover rounded"
+                  />
+                  <div className="text-[10px] text-muted truncate tabular-nums">
+                    Ảnh {idx + 1} · ~{img.sizeKB} KB
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Bỏ ảnh ${idx + 1}`}
+                    onClick={() => setImageBatch((prev) => prev.filter((_, i) => i !== idx))}
+                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-bad text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <IconX className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+            {byokReady ? (
+              <button
+                type="button"
+                disabled={extracting}
+                onClick={() => void handleExtractImageBatch()}
+                className="btn-primary text-xs min-h-[34px] px-3.5 py-1"
+              >
+                <IconSparkles className="w-3.5 h-3.5" />
+                Trích xuất chữ &amp; công thức từ {imageBatch.length} ảnh
+              </button>
+            ) : (
+              <div className="rounded-lg border border-warn/40 bg-warn-soft p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-heading">
+                <span>
+                  Để AI tự đọc chữ &amp; công thức từ ảnh, bạn hãy gắn <strong>API Key cá nhân (BYOK)</strong> (hoặc tự gõ nội dung ở ô bên dưới).
+                </span>
+                {onOpenByokSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenByokSettings}
+                    className="btn-secondary text-[11px] min-h-[30px] px-2.5 py-0.5 shrink-0"
+                  >
+                    <IconKey className="w-3 h-3 text-brand" />
+                    Mở cài đặt API Key
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="grid sm:grid-cols-3 gap-3">
           <div>
@@ -371,55 +845,45 @@ export function CustomSourceStudio({
           </div>
         </div>
 
-        <div>
-          <label htmlFor="src-content" className="label text-xs">
-            Nội dung tài liệu (tối thiểu 10 ký tự — với PDF, hãy copy-paste văn bản vào đây)
-          </label>
-          <textarea
-            id="src-content"
-            rows={5}
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-            onPaste={handleSourcePaste}
-            placeholder="Dán nội dung bài học, công thức, ghi chú Markdown hoặc Ctrl+V dán ảnh vở ghi / đề bài..."
-            className="input text-xs"
-            required
-          />
-          {srcImage && (
-            <div className="mt-2 rounded-xl border border-rule bg-subtle p-3 flex flex-wrap items-center gap-3">
-              <img src={srcImage.dataUrl} alt="Ảnh vở ghi đã nén" className="w-20 h-16 object-cover rounded-lg border border-rule" />
-              <div className="flex-1 min-w-[160px] space-y-1 text-xs">
-                <div className="font-semibold text-heading">Ảnh đã nén: {srcImage.width}×{srcImage.height}px · ~{srcImage.sizeKB} KB</div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={ocrLoading}
-                    onClick={() => void handleExtractSourceImage()}
-                    className="btn-primary text-xs min-h-[32px] px-3 py-1"
-                  >
-                    <IconSparkles className="w-3.5 h-3.5" />
-                    {ocrLoading ? 'Đang trích xuất...' : 'Trích xuất chữ & công thức từ ảnh'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setSrcImage(null); setOcrNote(''); }}
-                    className="btn-ghost text-xs min-h-[32px] px-2 py-1"
-                  >
-                    <IconX className="w-3.5 h-3.5" />
-                    Bỏ ảnh
-                  </button>
-                </div>
-              </div>
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="src-content" className="label text-xs mb-0">
+              Nội dung xem trước &amp; chỉnh sửa trước khi lưu (tối thiểu 10 ký tự)
+            </label>
+            {content.trim() && (
+              <button
+                type="button"
+                aria-pressed={showKatexPreview}
+                onClick={() => setShowKatexPreview((v) => !v)}
+                className="text-xs font-semibold text-brand hover:underline cursor-pointer"
+              >
+                {showKatexPreview ? '← Sửa văn bản' : 'Xem công thức (KaTeX)'}
+              </button>
+            )}
+          </div>
+          {showKatexPreview ? (
+            <div className="paper-reading rounded-xl p-4 text-xs text-heading whitespace-pre-line leading-relaxed min-h-[120px] max-h-72 overflow-y-auto">
+              <MathText text={content} />
             </div>
+          ) : (
+            <textarea
+              id="src-content"
+              rows={5}
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              placeholder="Dán nội dung bài học, công thức Markdown hoặc tải tệp PDF / Word / ảnh phía trên..."
+              className="input text-xs"
+              required
+            />
           )}
-          {ocrNote && <p className="text-[11px] text-ok font-semibold mt-1">{ocrNote}</p>}
-          {fileName && <p className="text-[11px] text-ok font-semibold mt-1">Đã nạp tệp cục bộ: {fileName}</p>}
-          {fileErr && <p className="text-xs font-semibold text-warn mt-1">{fileErr}</p>}
+          {ocrNote && <p className="text-[11px] text-ok font-semibold">{ocrNote}</p>}
+          {fileName && !ocrNote && <p className="text-[11px] text-ok font-semibold">Đã nạp tệp cục bộ: {fileName}</p>}
+          {fileErr && <p className="text-xs font-semibold text-warn">{fileErr}</p>}
         </div>
 
         <button
           type="submit"
-          disabled={saving || !title.trim() || content.trim().length < 10}
+          disabled={saving || extracting || !title.trim() || content.trim().length < 10}
           className="btn-primary text-xs"
         >
           {saving ? 'Đang chia đoạn & lưu IndexedDB...' : 'Lưu vào Kho Nguồn cá nhân'}
@@ -466,82 +930,88 @@ export function CustomSourceStudio({
             </span>
             <p className="text-sm font-semibold text-heading">Chưa có nguồn tài liệu cá nhân nào</p>
             <p className="text-xs text-muted max-w-md mx-auto">
-              Thêm 1 đoạn bài học hoặc tệp <code>.txt</code> / <code>.md</code> phía trên, tick bật checkbox rồi mở <strong>Trợ lý Socratic → Chỉ dùng nguồn tôi chọn</strong> để hỏi đáp bám sát 100% tài liệu.
+              Tải lên 1 tệp <code>.pdf</code>, <code>.docx</code>, ảnh chụp hoặc dán ghi chú phía trên, tick bật checkbox rồi mở <strong>Trợ lý Socratic → Chỉ theo tài liệu</strong> để hỏi đáp có trích dẫn chính xác.
             </p>
           </div>
         ) : (
           <div className="grid md:grid-cols-2 gap-4">
-            {filteredSources.map((src) => (
-              <article
-                key={src.id}
-                className={`card p-4 space-y-3 flex flex-col transition-colors ${
-                  src.enabled ? 'border-brand/60 bg-card' : 'opacity-75 bg-subtle/40'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <label className="flex items-start gap-2.5 cursor-pointer min-w-0 flex-1">
-                    <input
-                      type="checkbox"
-                      checked={src.enabled}
-                      onChange={(e) => onToggleSource(src.id, e.target.checked)}
-                      aria-label={`Bật nguồn ${src.title} cho ngữ cảnh AI`}
-                      className="mt-1 accent-indigo-600 shrink-0"
-                    />
-                    <div className="min-w-0 space-y-1">
-                      <h4 className="text-sm font-bold text-heading leading-snug break-words">{src.title}</h4>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span className={`px-2 py-0.5 rounded-full font-semibold ${KIND_BADGE[src.kind]}`}>
-                          {KIND_LABEL[src.kind]}
-                        </span>
-                        <span className="tag py-0 text-[11px]">{src.subjectTag}</span>
-                        <span className="text-muted tabular-nums">
-                          {src.wordCount} từ · {src.chunks.length} đoạn
-                        </span>
+            {filteredSources.map((src) => {
+              const fmt = inferSourceFormat(src);
+              const fmtBadge = FORMAT_BADGE[fmt];
+              return (
+                <article
+                  key={src.id}
+                  className={`card p-4 space-y-3 flex flex-col transition-colors ${
+                    src.enabled ? 'border-brand/60 bg-card' : 'opacity-75 bg-subtle/40'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <label className="flex items-start gap-2.5 cursor-pointer min-w-0 flex-1">
+                      <input
+                        type="checkbox"
+                        checked={src.enabled}
+                        onChange={(e) => onToggleSource(src.id, e.target.checked)}
+                        aria-label={`Bật nguồn ${src.title} cho ngữ cảnh AI`}
+                        className="mt-1 accent-indigo-600 shrink-0"
+                      />
+                      <div className="min-w-0 space-y-1">
+                        <h4 className="text-sm font-bold text-heading leading-snug break-words">{src.title}</h4>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className={`px-2 py-0.5 rounded-full font-bold ${fmtBadge.cls}`}>
+                            {fmtBadge.label}
+                          </span>
+                          <span className="tag py-0 text-[11px]">{src.subjectTag}</span>
+                          <span className="text-muted tabular-nums">
+                            {src.wordCount} từ · {src.chunks.length} đoạn
+                          </span>
+                        </div>
                       </div>
+                    </label>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewSrc(src)}
+                        aria-label={`Xem trước nguồn ${src.title}`}
+                        title="Xem trước & các đoạn đã chia"
+                        className="w-8 h-8 rounded-lg text-body hover:text-brand hover:bg-brand-soft flex items-center justify-center cursor-pointer"
+                      >
+                        <IconEye className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSource(src.id)}
+                        aria-label={`Xóa nguồn ${src.title}`}
+                        title="Xóa nguồn"
+                        className="w-8 h-8 rounded-lg text-muted hover:text-bad hover:bg-bad-soft flex items-center justify-center cursor-pointer"
+                      >
+                        <IconTrash className="w-4 h-4" />
+                      </button>
                     </div>
-                  </label>
-                  <div className="flex items-center gap-1 shrink-0">
+                  </div>
+
+                  <p className="text-xs text-body whitespace-pre-line line-clamp-3 flex-1">
+                    <MathText text={src.rawText} />
+                  </p>
+
+                  <div className="flex flex-wrap gap-1.5 pt-2 border-t border-rule">
                     <button
                       type="button"
-                      onClick={() => setPreviewSrc(src)}
-                      aria-label={`Xem trước nguồn ${src.title}`}
-                      title="Xem trước & các đoạn đã chia"
-                      className="w-8 h-8 rounded-lg text-body hover:text-brand hover:bg-brand-soft flex items-center justify-center cursor-pointer"
+                      onClick={() => onSendToRecall(src.rawText)}
+                      className="btn-primary text-xs min-h-[34px] px-3 py-1"
                     >
-                      <IconEye className="w-4 h-4" />
+                      Active Recall
                     </button>
                     <button
                       type="button"
-                      onClick={() => onDeleteSource(src.id)}
-                      aria-label={`Xóa nguồn ${src.title}`}
-                      title="Xóa nguồn"
-                      className="w-8 h-8 rounded-lg text-muted hover:text-bad hover:bg-bad-soft flex items-center justify-center cursor-pointer"
+                      onClick={() => onSendToPractice(`${src.subjectTag} · ${src.title}`, src.rawText)}
+                      className="btn-secondary text-xs min-h-[34px] px-3 py-1"
                     >
-                      <IconTrash className="w-4 h-4" />
+                      Bóc tách 4 bước
                     </button>
                   </div>
-                </div>
-
-                <p className="text-xs text-body whitespace-pre-line line-clamp-3 flex-1"><MathText text={src.rawText} /></p>
-
-                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-rule">
-                  <button
-                    type="button"
-                    onClick={() => onSendToRecall(src.rawText)}
-                    className="btn-primary text-xs min-h-[34px] px-3 py-1"
-                  >
-                    Active Recall
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSendToPractice(`${src.subjectTag} · ${src.title}`, src.rawText)}
-                    className="btn-secondary text-xs min-h-[34px] px-3 py-1"
-                  >
-                    Bóc tách 4 bước
-                  </button>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         )}
       </section>
@@ -579,7 +1049,9 @@ export function CustomSourceStudio({
                     <span>[Nguồn: {previewSrc.title} • Đoạn #{c.chunkIndex}]</span>
                     <span className="text-muted font-normal tabular-nums">{c.wordCount} từ</span>
                   </div>
-                  <p className="whitespace-pre-line text-heading leading-relaxed"><MathText text={c.text} /></p>
+                  <p className="whitespace-pre-line text-heading leading-relaxed">
+                    <MathText text={c.text} />
+                  </p>
                 </div>
               ))}
             </div>

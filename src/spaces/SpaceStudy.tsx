@@ -42,6 +42,7 @@ export function SpaceStudy({
   onExportSources,
   onImportSources,
   onRunStudyAction,
+  onOpenByokSettings,
   onUpdateState,
   onReportError,
   onActiveQuestionChange,
@@ -67,6 +68,7 @@ export function SpaceStudy({
     title: string;
     subjectTag: string;
     kind: StoredCustomSource['kind'];
+    sourceFormat?: StoredCustomSource['sourceFormat'];
     fileName?: string;
     rawText: string;
   }) => Promise<void>;
@@ -76,6 +78,7 @@ export function SpaceStudy({
   onExportSources: () => void;
   onImportSources: (raw: string) => Promise<void>;
   onRunStudyAction: (action: SourceStudyAction) => void;
+  onOpenByokSettings?: () => void;
   onUpdateState: (updater: (prev: MindState) => MindState, immediate?: boolean) => void;
   onReportError: (r: ContentReport) => void;
   onActiveQuestionChange: (ctx: ActiveQuestionContext | null) => void;
@@ -216,6 +219,7 @@ export function SpaceStudy({
           onSendToRecall={handleSendToRecall}
           onSendToPractice={handleSendToPractice}
           onRunStudyAction={onRunStudyAction}
+          onOpenByokSettings={onOpenByokSettings}
           onNotify={onNotify}
         />
       )}

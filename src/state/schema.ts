@@ -172,6 +172,7 @@ export interface CustomSourceMeta {
   title: string;
   subjectTag: string;
   kind: 'note' | 'problem' | 'summary' | 'file';
+  sourceFormat?: 'pdf' | 'docx' | 'image' | 'text';
   wordCount: number;
   chunkCount: number;
   enabled: boolean;

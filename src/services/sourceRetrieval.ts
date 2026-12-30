@@ -42,12 +42,24 @@ export interface StoredCustomSource {
   title: string;
   subjectTag: string;
   kind: 'note' | 'problem' | 'summary' | 'file';
+  sourceFormat?: 'pdf' | 'docx' | 'image' | 'text';
   fileName?: string;
   rawText: string;
   wordCount: number;
   chunks: SourceChunk[];
   enabled: boolean;
   createdAt: string;
+}
+
+export function inferSourceFormat(
+  src: Pick<StoredCustomSource, 'sourceFormat' | 'fileName' | 'kind'>,
+): 'pdf' | 'docx' | 'image' | 'text' {
+  if (src.sourceFormat) return src.sourceFormat;
+  const ext = (src.fileName ?? '').split('.').pop()?.toLowerCase() ?? '';
+  if (ext === 'pdf') return 'pdf';
+  if (ext === 'docx') return 'docx';
+  if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) return 'image';
+  return 'text';
 }
 
 export interface RetrievedChunk extends SourceChunk {

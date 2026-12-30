@@ -69,6 +69,7 @@ export async function addCustomSource(input: {
   title: string;
   subjectTag: string;
   kind: StoredCustomSource['kind'];
+  sourceFormat?: StoredCustomSource['sourceFormat'];
   fileName?: string;
   rawText: string;
   enabled?: boolean;
@@ -84,6 +85,7 @@ export async function addCustomSource(input: {
     title,
     subjectTag,
     kind: input.kind,
+    sourceFormat: input.sourceFormat,
     fileName: input.fileName,
     rawText,
     wordCount: countWords(rawText),
@@ -166,6 +168,7 @@ export function toCustomSourceMeta(src: StoredCustomSource): CustomSourceMeta {
     title: src.title,
     subjectTag: src.subjectTag,
     kind: src.kind,
+    sourceFormat: src.sourceFormat,
     wordCount: src.wordCount,
     chunkCount: src.chunks.length,
     enabled: src.enabled,
@@ -212,6 +215,7 @@ export function exportSourcesJson(sources: StoredCustomSource[]): string {
         title: s.title,
         subjectTag: s.subjectTag,
         kind: s.kind,
+        sourceFormat: s.sourceFormat,
         fileName: s.fileName,
         rawText: s.rawText,
         enabled: s.enabled,
@@ -235,6 +239,13 @@ export async function importSourcesJson(raw: string): Promise<StoredCustomSource
       title: typeof item.title === 'string' ? item.title : 'Nguồn nhập khẩu',
       subjectTag: typeof item.subjectTag === 'string' ? item.subjectTag : 'Khác',
       kind: item.kind === 'problem' || item.kind === 'summary' || item.kind === 'file' ? item.kind : 'note',
+      sourceFormat:
+        item.sourceFormat === 'pdf' ||
+        item.sourceFormat === 'docx' ||
+        item.sourceFormat === 'image' ||
+        item.sourceFormat === 'text'
+          ? item.sourceFormat
+          : undefined,
       fileName: typeof item.fileName === 'string' ? item.fileName : undefined,
       rawText: item.rawText,
       enabled: typeof item.enabled === 'boolean' ? item.enabled : true,

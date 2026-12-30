@@ -232,6 +232,7 @@ export function SocraticChatDrawer({
   groundingMode = 'combined',
   includeMindosKb = true,
   externalActionRequest,
+  openSettingsNonce = 0,
   lockedForExam = false,
   onChangeGroundingMode,
   onToggleSource,
@@ -247,6 +248,7 @@ export function SocraticChatDrawer({
   groundingMode?: GroundingMode;
   includeMindosKb?: boolean;
   externalActionRequest?: { action: SourceStudyAction; nonce: number } | null;
+  openSettingsNonce?: number;
   lockedForExam?: boolean;
   onChangeGroundingMode?: (mode: GroundingMode) => void;
   onToggleSource?: (id: string, enabled: boolean) => void;
@@ -561,6 +563,20 @@ export function SocraticChatDrawer({
       setStatusMsg('');
     }
   };
+
+  // Open BYOK Settings directly when requested from another space (e.g. Source Studio)
+  const lastSettingsNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!openSettingsNonce || openSettingsNonce === lastSettingsNonceRef.current) return;
+    lastSettingsNonceRef.current = openSettingsNonce;
+    if (lockedForExam) return;
+    setDraftCfg(cfg);
+    setTestResult(null);
+    setSaveNote('');
+    setOpen(true);
+    setSettingsOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openSettingsNonce]);
 
   // Trigger quick study action when clicked from CustomSourceStudio
   const lastHandledNonceRef = useRef<number>(0);
